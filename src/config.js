@@ -3,6 +3,7 @@ const path = require('node:path');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
+const HOME_HTML_PATH = path.join(ROOT_DIR, 'src', 'views', 'index.html');
 
 module.exports = {
   PORT: Number(process.env.PORT || 8080),
@@ -10,6 +11,7 @@ module.exports = {
   ROOT_DIR,
   PUBLIC_DIR,
   DATA_DIR,
+  HOME_HTML_PATH,
   UPSTREAM_API_URL: 'https://hackclub.com/api/v1/events',
   SITE_PROGRAMS_API_URL: 'https://hackclub.com/api/site-programs',
   FALLBACK_EVENTS_PATH: path.join(DATA_DIR, 'events.json'),
@@ -29,6 +31,7 @@ module.exports = {
     '.svg': 'image/svg+xml',
     '.ico': 'image/x-icon',
     '.xsl': 'application/xml; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
   },
   FORMAT_MAP: {
     'In-Person Only': 'in-person',

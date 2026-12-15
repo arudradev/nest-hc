@@ -1749,6 +1749,12 @@ async function fetchEvents(forceRefresh = false) {
   try {
     const endpoint = forceRefresh ? `${LOCAL_API_URL}?refresh=1` : LOCAL_API_URL;
     const res = await fetch(endpoint, { cache: 'no-store', signal });
+    if (res.status === 403 && !sessionStorage.getItem('hc-shield-retry')) {
+      sessionStorage.setItem('hc-shield-retry', '1');
+      window.location.reload();
+      return;
+    }
+    sessionStorage.removeItem('hc-shield-retry');
     if (!res.ok) throw new Error(`Site API HTTP ${res.status}`);
     const payload = await res.json();
     if (!Array.isArray(payload.data)) throw new Error('Unexpected API payload');

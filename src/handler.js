@@ -2,12 +2,12 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
   PUBLIC_DIR,
+  HOME_HTML_PATH,
   FALLBACK_EVENTS_PATH,
   MAX_BODY_BYTES,
   MIME_TYPES,
 } = require('./config');
 const { slugify, pullProgramFromWebsite } = require('./puller');
-const { buildEventsRss } = require('./rss');
 const {
   readCustomEvents,
   upsertCustomEvent,
@@ -17,6 +17,20 @@ const {
   getCacheStatus,
   getPersistenceMode,
 } = require('./store');
+const { buildEventsRss } = require('./rss');
+const {
+  RATE_LIMIT_API,
+  RATE_LIMIT_PULL,
+  hasValidClearance,
+  hasValidApiKey,
+  isBlockedScraperUa,
+  checkRateLimit,
+  createChallenge,
+  verifyChallengeSolution,
+  buildClearanceCookie,
+  getSecurityHeaders,
+  renderSecurityCheckHtml,
+} = require('./security');
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
@@ -24,15 +38,34 @@ function sendJson(res, status, payload, extraHeaders = {}) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Api-Key, Authorization',
     'Cache-Control': 'no-store',
+    ...getSecurityHeaders(),
     ...extraHeaders,
   });
   res.end(body);
 }
 
+function sendError(res, status, code, message, hint, extraHeaders = {}) {
+  sendJson(
+    res,
+    status,
+    {
+      error: {
+        code,
+        message,
+        ...(hint ? { hint } : {}),
+      },
+    },
+    extraHeaders
+  );
+}
+
 function getRequestOrigin(req, reqUrl) {
-  const proto = req.headers['x-forwarded-proto'] || reqUrl.protocol.replace(':', '') || 'http';
+  const proto =
+    req.headers['x-forwarded-proto'] ||
+    reqUrl.protocol.replace(':', '') ||
+    'http';
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
   return `${proto}://${host}`;
 }
@@ -44,17 +77,56 @@ function sendRss(res, xml) {
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Accept',
     'Cache-Control': 'public, max-age=0, s-maxage=300',
+    ...getSecurityHeaders(),
   });
   res.end(xml);
 }
-function sendError(res, status, code, message, hint) {
-  sendJson(res, status, {
-    error: {
-      code,
-      message,
-      ...(hint ? { hint } : {}),
-    },
-  });
+
+function enforceApiProtection(
+  req,
+  res,
+  { bucket = 'api', limit = RATE_LIMIT_API, requireClearance = true } = {}
+) {
+  const rate = checkRateLimit(req, bucket, limit);
+  if (!rate.allowed) {
+    sendError(
+      res,
+      429,
+      'rate_limited',
+      'Too many requests. Please slow down.',
+      `Retry after ${rate.retryAfterSec}s.`,
+      { 'Retry-After': String(rate.retryAfterSec) }
+    );
+    return false;
+  }
+
+  if (hasValidApiKey(req)) {
+    return true;
+  }
+
+  if (isBlockedScraperUa(req)) {
+    sendError(
+      res,
+      403,
+      'bot_blocked',
+      'Automated scraping clients are blocked.',
+      'Open this website in a standard browser or provide a valid x-api-key.'
+    );
+    return false;
+  }
+
+  if (requireClearance && !hasValidClearance(req)) {
+    sendError(
+      res,
+      403,
+      'security_check_required',
+      'Browser security verification required before accessing API data.',
+      'Visit / in a browser to complete the security check.'
+    );
+    return false;
+  }
+
+  return true;
 }
 
 async function readJsonBody(req) {
@@ -109,6 +181,7 @@ async function serveFile(filePath, baseDir, res) {
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
+      ...getSecurityHeaders(),
     });
     res.end(content);
   } catch (err) {
@@ -122,6 +195,9 @@ async function serveFile(filePath, baseDir, res) {
 function resolvePathname(reqUrl) {
   const rewritePath = reqUrl.searchParams.get('__path');
   if (rewritePath !== null) {
+    if (rewritePath === '__home') {
+      return '/';
+    }
     if (rewritePath === '__data_events') {
       return '/data/events.json';
     }
@@ -136,7 +212,7 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Accept',
+      'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Api-Key, Authorization',
     });
     res.end();
     return;
@@ -149,10 +225,89 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
   const pathname = resolvePathname(reqUrl);
 
   try {
+    // Browser security check verification endpoint
+    if (pathname === '/api/security/verify' && req.method === 'POST') {
+      const rate = checkRateLimit(req, 'verify', 25);
+      if (!rate.allowed) {
+        return sendError(
+          res,
+          429,
+          'rate_limited',
+          'Too many verification attempts.',
+          `Retry after ${rate.retryAfterSec}s.`,
+          { 'Retry-After': String(rate.retryAfterSec) }
+        );
+      }
+      if (isBlockedScraperUa(req)) {
+        return sendError(
+          res,
+          403,
+          'bot_blocked',
+          'Automated clients cannot pass browser verification.'
+        );
+      }
+
+      const body = await readJsonBody(req);
+      const check = verifyChallengeSolution(req, body);
+      if (!check.ok) {
+        return sendError(res, 403, 'verification_failed', check.reason);
+      }
+
+      return sendJson(
+        res,
+        200,
+        { verified: true },
+        { 'Set-Cookie': buildClearanceCookie(req) }
+      );
+    }
+
+    // Security check gate on home page (both Node and Vercel __home rewrite)
+    if (
+      (pathname === '/' || pathname === '/index.html') &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      const rate = checkRateLimit(req, 'home', RATE_LIMIT_API);
+      if (!rate.allowed) {
+        return sendError(
+          res,
+          429,
+          'rate_limited',
+          'Too many requests.',
+          `Retry after ${rate.retryAfterSec}s.`,
+          { 'Retry-After': String(rate.retryAfterSec) }
+        );
+      }
+      if (isBlockedScraperUa(req)) {
+        return sendError(
+          res,
+          403,
+          'bot_blocked',
+          'Automated website scraping is blocked.',
+          'Visit in a standard web browser.'
+        );
+      }
+      if (!hasValidClearance(req)) {
+        const html = renderSecurityCheckHtml(createChallenge(req));
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...getSecurityHeaders(),
+        });
+        res.end(req.method === 'HEAD' ? undefined : html);
+        return;
+      }
+      return serveFile(HOME_HTML_PATH, null, res);
+    }
+
     if (pathname === '/api/health' && req.method === 'GET') {
+      const rate = checkRateLimit(req, 'health', RATE_LIMIT_API);
+      if (!rate.allowed) {
+        return sendError(res, 429, 'rate_limited', 'Too many requests');
+      }
       const custom = await readCustomEvents();
       return sendJson(res, 200, {
         ok: true,
+        shield: 'active',
         customCount: custom.length,
         persistence: getPersistenceMode(),
         ...getCacheStatus(),
@@ -163,6 +318,16 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
       (pathname === '/api/v1/events/rss' || pathname === '/api/events/rss') &&
       (req.method === 'GET' || req.method === 'HEAD')
     ) {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'rss',
+          limit: 30,
+          requireClearance: false,
+        })
+      ) {
+        return;
+      }
+
       const refresh = reqUrl.searchParams.get('refresh') === '1';
       const merged = await getMergedEvents(refresh);
       const filtered = filterEvents(merged.data, reqUrl.searchParams);
@@ -170,6 +335,7 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
         res.writeHead(200, {
           'Content-Type': 'application/rss+xml; charset=utf-8',
           'Access-Control-Allow-Origin': '*',
+          ...getSecurityHeaders(),
         });
         res.end();
         return;
@@ -177,7 +343,11 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
       const origin = getRequestOrigin(req, reqUrl);
       const xml = buildEventsRss(filtered, {
         origin,
-        selfPath: pathname + (reqUrl.searchParams.get('status') ? `?status=${encodeURIComponent(reqUrl.searchParams.get('status'))}` : ''),
+        selfPath:
+          pathname +
+          (reqUrl.searchParams.get('status')
+            ? `?status=${encodeURIComponent(reqUrl.searchParams.get('status'))}`
+            : ''),
         statusFilter: reqUrl.searchParams.get('status') || '',
       });
       return sendRss(res, xml);
@@ -189,6 +359,16 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
         pathname === '/api/programs') &&
       req.method === 'GET'
     ) {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'events',
+          limit: RATE_LIMIT_API,
+          requireClearance: true,
+        })
+      ) {
+        return;
+      }
+
       const refresh = reqUrl.searchParams.get('refresh') === '1';
       const merged = await getMergedEvents(refresh);
       const filtered = filterEvents(merged.data, reqUrl.searchParams);
@@ -211,6 +391,16 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     }
 
     if (pathname.startsWith('/api/events/') && req.method === 'GET') {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'events',
+          limit: RATE_LIMIT_API,
+          requireClearance: true,
+        })
+      ) {
+        return;
+      }
+
       const slugOrId = decodeURIComponent(
         pathname.slice('/api/events/'.length)
       ).trim();
@@ -252,6 +442,16 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     }
 
     if (pathname === '/api/pull' && (req.method === 'POST' || req.method === 'GET')) {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'pull',
+          limit: RATE_LIMIT_PULL,
+          requireClearance: true,
+        })
+      ) {
+        return;
+      }
+
       const body = req.method === 'POST' ? await readJsonBody(req) : {};
       const target =
         body.target ||
@@ -294,6 +494,16 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     }
 
     if (pathname.startsWith('/api/custom-events/') && req.method === 'DELETE') {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'pull',
+          limit: RATE_LIMIT_PULL,
+          requireClearance: true,
+        })
+      ) {
+        return;
+      }
+
       const slugOrId = decodeURIComponent(
         pathname.slice('/api/custom-events/'.length)
       ).trim();
@@ -314,12 +524,20 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     }
 
     if (pathname === '/data/events.json' && req.method === 'GET') {
+      if (
+        !enforceApiProtection(req, res, {
+          bucket: 'events',
+          limit: RATE_LIMIT_API,
+          requireClearance: true,
+        })
+      ) {
+        return;
+      }
       return serveFile(FALLBACK_EVENTS_PATH, null, res);
     }
 
     if (serveStatic && (req.method === 'GET' || req.method === 'HEAD')) {
-      const cleanPath = pathname === '/' ? '/index.html' : pathname;
-      return serveFile(path.join(PUBLIC_DIR, '.' + cleanPath), PUBLIC_DIR, res);
+      return serveFile(path.join(PUBLIC_DIR, '.' + pathname), PUBLIC_DIR, res);
     }
 
     return sendError(res, 404, 'not_found', 'Not found');

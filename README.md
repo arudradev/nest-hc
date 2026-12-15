@@ -20,13 +20,17 @@ nest-hc/
 ├── README.md
 ├── api/
 │   └── index.js            # Vercel Serverless Function entrypoint
-├── public/                 # Static frontend UI
-│   ├── index.html
-│   ├── styles.css
-│   └── app.js
+├── public/                 # Static assets
+│   ├── styles.css          # Sharp glassy light/dark theme
+│   ├── app.js              # Interactive filtering, timeline, bookmarks, and API UI
+│   ├── rss.xsl             # Browser XSLT stylesheet for RSS feeds
+│   └── robots.txt          # Disallows scraping crawlers & AI bots
 ├── src/                    # Shared Node.js HTTP server & API modules
+│   ├── views/
+│   │   └── index.html      # Main app shell (served only after security check)
 │   ├── server.js           # Standalone Node HTTP entrypoint
 │   ├── handler.js          # Shared router for Node & Vercel
+│   ├── security.js         # Anti-scraping browser check, rate limiter & UA guard
 │   ├── rss.js              # RSS 2.0 XML feed generator
 │   ├── config.js           # Paths, port, cache TTL, MIME types
 │   ├── puller.js           # Website metadata/date scraper & SSRF guard
@@ -90,6 +94,15 @@ GitHub Pages only serves static files and **cannot run Node.js (`src/server.js` 
 If you still want a static-only GitHub Pages deploy of the official `v1/events` directory, publish only the `public/` directory (e.g. via GitHub Actions `actions/upload-pages-artifact` with `path: public`). `public/app.js` will automatically fall back from `./api/events` to `https://hackclub.com/api/v1/events`.
 
 ---
+
+## Anti-Scraping Security Shield
+
+- **Browser Integrity Gate (`/`):** First-time visitors must pass an automatic cryptographic SHA-256 browser check (`/api/security/verify`) to receive a signed `HttpOnly` `hc_clearance` cookie bound to their browser User-Agent.
+- **Bot & Scraper Blocking:** Requests from known scraping/headless UAs (`curl`, `python-requests`, `scrapy`, `playwright`, `puppeteer`, `selenium`, etc.) are rejected with `403`.
+- **Protected APIs & Rate Limits:** `/api/events`, `/api/pull`, `/api/custom-events/*`, and `/data/events.json` require a valid `hc_clearance` cookie (or optional `x-api-key` matching `API_ACCESS_KEY`) and enforce per-IP sliding-window rate limits (`429`).
+- **Optional Env Vars:**
+  - `SECURITY_SECRET`: Custom HMAC secret for signing clearance cookies.
+  - `API_ACCESS_KEY`: Optional secret key allowing authorized scripts (`x-api-key` or `Authorization: Bearer <key>`) to query `/api/events` without a browser cookie.
 
 ## API Endpoints
 
