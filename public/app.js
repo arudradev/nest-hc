@@ -3,6 +3,7 @@ const UPSTREAM_API_URL = 'https://hackclub.com/api/v1/events';
 const FALLBACK_URL = './data/events.json';
 const THEME_STORAGE_KEY = 'hc-hub-theme';
 const SAVED_STORAGE_KEY = 'hc-hub-saved';
+const WELCOME_STORAGE_KEY = 'hc-hub-welcome-ack';
 const PAGE_SIZE = 48;
 const DAY_MS = 86_400_000;
 
@@ -141,6 +142,11 @@ const els = {
   rssCaptchaSubmit: document.getElementById('rss-captcha-submit'),
   rssCaptchaFeedback: document.getElementById('rss-captcha-feedback'),
   rssFeedList: document.getElementById('rss-feed-list'),
+  welcomeGate: document.getElementById('welcome-gate'),
+  welcomeHoldBtn: document.getElementById('welcome-hold-btn'),
+  welcomeHoldFill: document.getElementById('welcome-hold-fill'),
+  welcomeHoldLabel: document.getElementById('welcome-hold-label'),
+  welcomeHoldHint: document.getElementById('welcome-hold-hint'),
 };
 
 function showToast(message, isError = false) {
@@ -2267,6 +2273,101 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function initWelcomeGate() {
+  let ack = false;
+  try {
+    ack = localStorage.getItem(WELCOME_STORAGE_KEY) === '1';
+  } catch {
+    ack = false;
+  }
+
+  if (ack) {
+    document.documentElement.classList.remove('welcome-pending');
+    els.welcomeGate.classList.add('hidden');
+    return;
+  }
+
+  document.documentElement.classList.add('welcome-pending');
+  els.welcomeGate.classList.remove('hidden');
+
+  const HOLD_DURATION_MS = 1600;
+  let rafId = null;
+  let holdStart = 0;
+  let completed = false;
+
+  const resetHold = (showHint) => {
+    if (completed) return;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    els.welcomeHoldBtn.classList.remove('is-holding');
+    els.welcomeHoldFill.style.width = '0%';
+    els.welcomeHoldLabel.textContent = 'Press & Hold to Enter';
+    if (showHint) {
+      els.welcomeHoldHint.textContent =
+        'Keep holding until the bar reaches 100% to open the website';
+    }
+  };
+
+  const finishHold = () => {
+    completed = true;
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    els.welcomeHoldFill.style.width = '100%';
+    els.welcomeHoldLabel.textContent = 'Opening website...';
+    els.welcomeHoldHint.textContent = 'Welcome!';
+    try {
+      localStorage.setItem(WELCOME_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setTimeout(() => {
+      document.documentElement.classList.remove('welcome-pending');
+      els.welcomeGate.classList.add('hidden');
+    }, 180);
+  };
+
+  const tick = (now) => {
+    const elapsed = now - holdStart;
+    const pct = Math.min(100, Math.round((elapsed / HOLD_DURATION_MS) * 100));
+    els.welcomeHoldFill.style.width = `${pct}%`;
+    els.welcomeHoldLabel.textContent = `Reading... ${pct}%`;
+    if (elapsed >= HOLD_DURATION_MS) {
+      finishHold();
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const startHold = (e) => {
+    if (completed) return;
+    if (e.type === 'pointerdown' && e.button !== 0) return;
+    if (rafId !== null) return;
+    holdStart = performance.now();
+    els.welcomeHoldBtn.classList.add('is-holding');
+    els.welcomeHoldHint.textContent = 'Hold steady...';
+    rafId = requestAnimationFrame(tick);
+  };
+
+  els.welcomeHoldBtn.addEventListener('pointerdown', startHold);
+  els.welcomeHoldBtn.addEventListener('pointerup', () => resetHold(true));
+  els.welcomeHoldBtn.addEventListener('pointerleave', () => resetHold(false));
+  els.welcomeHoldBtn.addEventListener('pointercancel', () => resetHold(false));
+
+  els.welcomeHoldBtn.addEventListener('keydown', (e) => {
+    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+      e.preventDefault();
+      startHold(e);
+    }
+  });
+  els.welcomeHoldBtn.addEventListener('keyup', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      resetHold(true);
+    }
+  });
+}
+
+initWelcomeGate();
 updateThemeIcon();
 readUrlParams();
 fetchEvents();
