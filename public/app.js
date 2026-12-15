@@ -1,6 +1,6 @@
 const LOCAL_API_URL = './api/events';
 const UPSTREAM_API_URL = 'https://hackclub.com/api/v1/events';
-const FALLBACK_URL = './events.json';
+const FALLBACK_URL = './data/events.json';
 const THEME_STORAGE_KEY = 'hc-hub-theme';
 const SAVED_STORAGE_KEY = 'hc-hub-saved';
 const PAGE_SIZE = 48;

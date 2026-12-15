@@ -1,24 +1,42 @@
 # Hack Club Events & Programs Hub (`nest-hc`)
 
-Unified web directory, interactive timeline chart, and JSON API that merges:
-1. Official Hack Club Events API (`https://hackclub.com/api/v1/events`)
-2. Hack Club Site Programs (`https://hackclub.com/api/site-programs`) for programs unlisted in `v1/events`
-3. On-demand website scraping (`POST /api/pull` & `GET /api/events/:slug?pull=1`) for unlisted Hack Club programs like `carnival.hackclub.com`, `siege.hackclub.com`, and `slushies.hackclub.com`.
+Interactive web directory, timeline chart, and unified JSON API for all Hack Club programs.
+
+## Project Structure
+
+```text
+nest-hc/
+├── package.json
+├── README.md
+├── public/                 # Static frontend UI
+│   ├── index.html          # Main layout, modals, and API playground
+│   ├── styles.css          # Light/dark theme, cards, table, and timeline CSS
+│   └── app.js              # Interactive filtering, timeline, bookmarks, and API UI
+├── src/                    # Node.js HTTP server & API modules
+│   ├── server.js           # Server entrypoint & route handlers
+│   ├── config.js           # Paths, port, cache TTL, MIME types
+│   ├── puller.js           # Website metadata/date scraper & SSRF guard
+│   └── store.js            # Upstream API cache, site-programs & custom store
+└── data/                   # Local fallback snapshots & pulled programs
+    ├── events.json         # Fallback snapshot of /api/v1/events
+    ├── site-programs.json  # Fallback snapshot of /api/site-programs
+    └── custom-events.json  # Unlisted programs pulled via /api/pull
+```
 
 ## Run
 
 ```bash
-node server.js
-# or
 npm start
+# or
+node src/server.js
 ```
 
-Server listens on `http://0.0.0.0:8080` by default (configurable via `PORT` and `HOST`).
+Listens on `http://0.0.0.0:8080` by default (configurable via `PORT` and `HOST`).
 
 ## API Endpoints
 
 - `GET /api/events` (aliases: `/api/v1/events`, `/api/programs`) — Merged programs list (`?status=ongoing|upcoming|ended|unlisted`, `?source=official|site-programs|pulled|unlisted`, `?format=online|in-person|both`, `?q=...`, `?limit=...`, `?refresh=1`)
-- `GET /api/events/:slug` — Fetch single program; add `?pull=1` to auto-pull from `https://<slug>.hackclub.com` if missing
-- `POST /api/pull` — Pull metadata/dates from `{ "target": "carnival" }` or `{ "target": "https://carnival.hackclub.com" }` and persist into `custom-events.json`
+- `GET /api/events/:slug` — Single program lookup (`?pull=1` auto-pulls from `https://<slug>.hackclub.com` if missing)
+- `POST /api/pull` — Pull metadata/dates from `{ "target": "carnival" }` or `{ "target": "https://carnival.hackclub.com" }` into `data/custom-events.json`
 - `DELETE /api/custom-events/:slug` — Remove a pulled custom entry
-- `GET /api/health` — Server status and cache info
+- `GET /api/health` — Server status and cache timestamps

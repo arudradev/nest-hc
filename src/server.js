@@ -1,0 +1,254 @@
+const http = require('node:http');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {
+  PORT,
+  HOST,
+  PUBLIC_DIR,
+  FALLBACK_EVENTS_PATH,
+  MAX_BODY_BYTES,
+  MIME_TYPES,
+} = require('./config');
+const { slugify, pullProgramFromWebsite } = require('./puller');
+const {
+  readCustomEvents,
+  upsertCustomEvent,
+  removeCustomEvent,
+  getMergedEvents,
+  filterEvents,
+  getCacheStatus,
+} = require('./store');
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function sendError(res, status, code, message, hint) {
+  sendJson(res, status, {
+    error: {
+      code,
+      message,
+      ...(hint ? { hint } : {}),
+    },
+  });
+}
+
+async function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function serveFile(filePath, baseDir, res) {
+  const resolved = path.resolve(filePath);
+  if (
+    baseDir &&
+    !resolved.startsWith(baseDir + path.sep) &&
+    resolved !== baseDir
+  ) {
+    return sendError(res, 403, 'forbidden', 'Access denied');
+  }
+  try {
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) {
+      return sendError(res, 404, 'not_found', 'File not found');
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    const content = await fs.readFile(resolved);
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(content);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      return sendError(res, 404, 'not_found', 'Not found');
+    }
+    return sendError(res, 500, 'server_error', err.message);
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    });
+    res.end();
+    return;
+  }
+
+  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = reqUrl.pathname;
+
+  try {
+    if (pathname === '/api/health' && req.method === 'GET') {
+      const custom = await readCustomEvents();
+      return sendJson(res, 200, {
+        ok: true,
+        customCount: custom.length,
+        ...getCacheStatus(),
+      });
+    }
+
+    if (
+      (pathname === '/api/events' ||
+        pathname === '/api/v1/events' ||
+        pathname === '/api/programs') &&
+      req.method === 'GET'
+    ) {
+      const refresh = reqUrl.searchParams.get('refresh') === '1';
+      const merged = await getMergedEvents(refresh);
+      const filtered = filterEvents(merged.data, reqUrl.searchParams);
+      return sendJson(res, 200, {
+        data: filtered,
+        meta: {
+          ...merged.meta,
+          count: filtered.length,
+          totalCount: merged.data.length,
+        },
+      });
+    }
+
+    if (pathname.startsWith('/api/events/') && req.method === 'GET') {
+      const slugOrId = decodeURIComponent(
+        pathname.slice('/api/events/'.length)
+      ).trim();
+      if (!slugOrId) {
+        return sendError(res, 400, 'bad_request', 'Missing event slug or id');
+      }
+
+      const merged = await getMergedEvents(false);
+      const needle = slugOrId.toLowerCase();
+      const found =
+        merged.data.find((e) => e.id === slugOrId) ||
+        merged.data.find((e) => (e.slug || '').toLowerCase() === needle);
+
+      const autoPull =
+        reqUrl.searchParams.get('pull') === '1' ||
+        reqUrl.searchParams.get('autoPull') === '1';
+
+      if (!found && autoPull) {
+        const pulled = await pullProgramFromWebsite(slugOrId);
+        await upsertCustomEvent(pulled);
+        return sendJson(res, 201, { data: pulled, pulled: true });
+      }
+
+      if (!found) {
+        return sendError(
+          res,
+          404,
+          'not_found',
+          `Event "${slugOrId}" was not found in the official Hack Club API or pulled unlisted programs.`,
+          `Call GET /api/events/${encodeURIComponent(slugOrId)}?pull=1 or POST /api/pull to pull it from https://${slugify(slugOrId)}.hackclub.com`
+        );
+      }
+
+      return sendJson(res, 200, { data: found, pulled: false });
+    }
+
+    if (pathname === '/api/pull' && (req.method === 'POST' || req.method === 'GET')) {
+      const body = req.method === 'POST' ? await readJsonBody(req) : {};
+      const target =
+        body.target ||
+        body.url ||
+        body.slug ||
+        reqUrl.searchParams.get('target') ||
+        reqUrl.searchParams.get('url') ||
+        reqUrl.searchParams.get('slug');
+
+      const overrides = {
+        name: body.name ?? reqUrl.searchParams.get('name') ?? undefined,
+        description:
+          body.description ?? reqUrl.searchParams.get('description') ?? undefined,
+        startDate:
+          body.startDate ?? reqUrl.searchParams.get('startDate') ?? undefined,
+        endDate: body.endDate ?? reqUrl.searchParams.get('endDate') ?? undefined,
+        status: body.status ?? reqUrl.searchParams.get('status') ?? undefined,
+        format: body.format ?? reqUrl.searchParams.get('format') ?? undefined,
+        slackChannel:
+          body.slackChannel ?? reqUrl.searchParams.get('slackChannel') ?? undefined,
+        requirements:
+          body.requirements ?? reqUrl.searchParams.get('requirements') ?? undefined,
+        projectTypes: Array.isArray(body.projectTypes)
+          ? body.projectTypes
+          : undefined,
+      };
+
+      const save =
+        body.save !== false && reqUrl.searchParams.get('save') !== '0';
+
+      const event = await pullProgramFromWebsite(target, overrides);
+      if (save) {
+        await upsertCustomEvent(event);
+      }
+      return sendJson(res, 201, { data: event, saved: save });
+    }
+
+    if (pathname.startsWith('/api/custom-events/') && req.method === 'DELETE') {
+      const slugOrId = decodeURIComponent(
+        pathname.slice('/api/custom-events/'.length)
+      ).trim();
+      const removed = await removeCustomEvent(slugOrId);
+      if (!removed) {
+        return sendError(
+          res,
+          404,
+          'not_found',
+          `Custom event "${slugOrId}" not found`
+        );
+      }
+      return sendJson(res, 200, { deleted: true, slug: slugOrId });
+    }
+
+    if (pathname === '/data/events.json' && req.method === 'GET') {
+      return serveFile(FALLBACK_EVENTS_PATH, null, res);
+    }
+
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const cleanPath = pathname === '/' ? '/index.html' : pathname;
+      return serveFile(path.join(PUBLIC_DIR, '.' + cleanPath), PUBLIC_DIR, res);
+    }
+
+    return sendError(res, 405, 'method_not_allowed', 'Method not allowed');
+  } catch (err) {
+    const status = /not allowed|invalid|provide|large/i.test(err.message)
+      ? 400
+      : 502;
+    return sendError(res, status, 'pull_failed', err.message);
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Hack Club Events Hub listening on http://${HOST}:${PORT}`);
+});
