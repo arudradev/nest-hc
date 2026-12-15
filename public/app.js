@@ -120,6 +120,15 @@ const els = {
   apiRunBtn: document.getElementById('api-run-btn'),
   apiCopyCurlBtn: document.getElementById('api-copy-curl-btn'),
   apiOutput: document.getElementById('api-output'),
+  openRssModalBtn: document.getElementById('open-rss-modal'),
+  rssModal: document.getElementById('rss-modal'),
+  rssModalBackdrop: document.getElementById('rss-modal-backdrop'),
+  rssModalClose: document.getElementById('rss-modal-close'),
+  rssPresets: document.getElementById('rss-presets'),
+  rssFeedSummary: document.getElementById('rss-feed-summary'),
+  rssCopyUrlBtn: document.getElementById('rss-copy-url-btn'),
+  rssOpenRawLink: document.getElementById('rss-open-raw-link'),
+  rssFeedList: document.getElementById('rss-feed-list'),
 };
 
 function showToast(message, isError = false) {
@@ -1528,6 +1537,97 @@ function closePullModal() {
   document.body.style.overflow = '';
 }
 
+let currentRssPath = '/api/v1/events/rss?status=ongoing';
+
+function openRssModal() {
+  els.rssModal.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  loadRssFeed(currentRssPath);
+}
+
+function closeRssModal() {
+  els.rssModal.classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+async function loadRssFeed(rssPath) {
+  currentRssPath = rssPath;
+  els.rssOpenRawLink.href = `.${rssPath}`;
+  els.rssFeedSummary.textContent = 'Loading RSS feed...';
+  els.rssFeedList.replaceChildren();
+
+  try {
+    const res = await fetch(`.${rssPath}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const xmlText = await res.text();
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    const parseErr = doc.querySelector('parsererror');
+    if (parseErr) throw new Error('Could not parse RSS XML');
+
+    const items = [...doc.querySelectorAll('channel > item')];
+    const lastBuild = doc.querySelector('channel > lastBuildDate')?.textContent || '';
+    els.rssFeedSummary.textContent = `${items.length} events in feed${
+      lastBuild ? ` · Updated ${formatDate(lastBuild)}` : ''
+    }`;
+
+    if (items.length === 0) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No events currently in this feed filter.';
+      els.rssFeedList.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const title = item.querySelector('title')?.textContent?.trim() || 'Untitled';
+      const link = safeHttpUrl(item.querySelector('link')?.textContent);
+      const desc = item.querySelector('description')?.textContent?.trim() || '';
+      const pubDate = item.querySelector('pubDate')?.textContent?.trim() || '';
+      const cats = [...item.querySelectorAll('category')]
+        .map((c) => c.textContent?.trim())
+        .filter(Boolean);
+
+      const card = document.createElement('article');
+      card.className = 'rss-feed-item';
+
+      const h3 = document.createElement('h3');
+      if (link) {
+        const a = document.createElement('a');
+        a.href = link;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = title;
+        h3.appendChild(a);
+      } else {
+        h3.textContent = title;
+      }
+
+      const p = document.createElement('p');
+      p.textContent = desc;
+
+      const meta = document.createElement('div');
+      meta.className = 'rss-feed-meta';
+      if (pubDate) {
+        const dateSpan = document.createElement('span');
+        dateSpan.textContent = formatDate(pubDate) || pubDate;
+        meta.appendChild(dateSpan);
+      }
+      for (const cat of cats) {
+        const badge = document.createElement('span');
+        badge.className = 'topic-tag';
+        badge.textContent = cat;
+        meta.appendChild(badge);
+      }
+
+      card.append(h3, p, meta);
+      frag.appendChild(card);
+    }
+    els.rssFeedList.replaceChildren(frag);
+  } catch (err) {
+    els.rssFeedSummary.textContent = `Could not load feed (${err.message})`;
+  }
+}
+
 function openApiModal() {
   els.apiModal.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
@@ -1775,6 +1875,28 @@ els.pullForm.addEventListener('submit', async (e) => {
   }
 });
 
+els.openRssModalBtn.addEventListener('click', openRssModal);
+els.rssModalClose.addEventListener('click', closeRssModal);
+els.rssModalBackdrop.addEventListener('click', closeRssModal);
+
+els.rssPresets.addEventListener('click', (e) => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  els.rssPresets.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
+  btn.classList.add('active');
+  loadRssFeed(btn.dataset.rssPath);
+});
+
+els.rssCopyUrlBtn.addEventListener('click', async () => {
+  const fullUrl = `${window.location.origin}${currentRssPath}`;
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    showToast('Copied RSS feed URL to clipboard');
+  } catch {
+    showToast(`RSS URL: ${fullUrl}`);
+  }
+});
+
 els.openApiModalBtn.addEventListener('click', openApiModal);
 els.apiModalClose.addEventListener('click', closeApiModal);
 els.apiModalBackdrop.addEventListener('click', closeApiModal);
@@ -1828,6 +1950,7 @@ document.addEventListener('keydown', (e) => {
     if (!els.modal.classList.contains('hidden')) closeModal();
     if (!els.pullModal.classList.contains('hidden')) closePullModal();
     if (!els.apiModal.classList.contains('hidden')) closeApiModal();
+    if (!els.rssModal.classList.contains('hidden')) closeRssModal();
   }
 });
 

@@ -28,6 +28,7 @@ module.exports = {
     '.jpeg': 'image/jpeg',
     '.svg': 'image/svg+xml',
     '.ico': 'image/x-icon',
+    '.xsl': 'application/xml; charset=utf-8',
   },
   FORMAT_MAP: {
     'In-Person Only': 'in-person',

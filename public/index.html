@@ -57,6 +57,9 @@
             <button type="button" id="open-pull-modal" class="btn-primary header-action-btn">
               + Pull Unlisted
             </button>
+            <button type="button" id="open-rss-modal" class="btn-secondary header-action-btn">
+              RSS Feed
+            </button>
             <button type="button" id="open-api-modal" class="btn-secondary header-action-btn">
               API Playground
             </button>
@@ -520,6 +523,57 @@
           </div>
 
           <pre id="api-output" class="api-output">Click "Run" to inspect live JSON...</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Friendly RSS Feed Viewer Modal -->
+    <div id="rss-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rss-modal-title">
+      <div class="modal-backdrop" id="rss-modal-backdrop"></div>
+      <div class="modal-panel api-modal-panel">
+        <button type="button" id="rss-modal-close" class="modal-close" aria-label="Close modal">
+          &times;
+        </button>
+        <div class="modal-body">
+          <h2 id="rss-modal-title">Events RSS Feed</h2>
+          <p class="modal-description">
+            Read the latest live, upcoming, and archived Hack Club programs in a clean feed, or copy the link into Slack, Discord, or any RSS reader.
+          </p>
+
+          <div class="api-presets" id="rss-presets">
+            <button type="button" class="chip active" data-rss-path="/api/v1/events/rss?status=ongoing">
+              Live Events
+            </button>
+            <button type="button" class="chip" data-rss-path="/api/v1/events/rss?status=upcoming">
+              Upcoming Events
+            </button>
+            <button type="button" class="chip" data-rss-path="/api/v1/events/rss">
+              All Programs
+            </button>
+            <button type="button" class="chip" data-rss-path="/api/v1/events/rss?source=unlisted">
+              Unlisted / Site Programs
+            </button>
+          </div>
+
+          <div class="rss-toolbar">
+            <span id="rss-feed-summary" class="rss-feed-summary">Loading feed...</span>
+            <div class="rss-toolbar-actions">
+              <button type="button" id="rss-copy-url-btn" class="btn-secondary">
+                Copy Feed Link
+              </button>
+              <a
+                id="rss-open-raw-link"
+                href="/api/v1/events/rss?status=ongoing"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-primary"
+              >
+                Open Feed Page
+              </a>
+            </div>
+          </div>
+
+          <div id="rss-feed-list" class="rss-feed-list" aria-live="polite"></div>
         </div>
       </div>
     </div>
