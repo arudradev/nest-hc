@@ -1,4 +1,6 @@
 const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const {
   UPSTREAM_API_URL,
   SITE_PROGRAMS_API_URL,
@@ -9,6 +11,9 @@ const {
   FORMAT_MAP,
 } = require('./config');
 const { slugify, computeStatus } = require('./puller');
+
+const TMP_CUSTOM_EVENTS_PATH = path.join(os.tmpdir(), 'nest-hc-custom-events.json');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 let upstreamCache = {
   fetchedAt: 0,
@@ -21,23 +26,45 @@ let siteProgramsCache = {
   data: null,
 };
 
-async function readCustomEvents() {
+async function readJsonArray(filePath) {
   try {
-    const raw = await fs.readFile(CUSTOM_EVENTS_PATH, 'utf8');
+    const raw = await fs.readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch (err) {
-    if (err.code === 'ENOENT') return [];
+    if (err.code === 'ENOENT') return null;
     throw err;
   }
 }
 
+async function readCustomEvents() {
+  if (IS_SERVERLESS) {
+    const tmpList = await readJsonArray(TMP_CUSTOM_EVENTS_PATH);
+    if (tmpList !== null) return tmpList;
+  }
+  return (await readJsonArray(CUSTOM_EVENTS_PATH)) || [];
+}
+
 async function writeCustomEvents(events) {
-  await fs.writeFile(
-    CUSTOM_EVENTS_PATH,
-    JSON.stringify(events, null, 2) + '\n',
-    'utf8'
-  );
+  const json = JSON.stringify(events, null, 2) + '\n';
+  if (IS_SERVERLESS) {
+    await fs.writeFile(TMP_CUSTOM_EVENTS_PATH, json, 'utf8');
+    return 'ephemeral-tmp';
+  }
+  try {
+    await fs.writeFile(CUSTOM_EVENTS_PATH, json, 'utf8');
+    return 'disk';
+  } catch (err) {
+    if (err.code === 'EROFS' || err.code === 'EACCES') {
+      await fs.writeFile(TMP_CUSTOM_EVENTS_PATH, json, 'utf8');
+      return 'ephemeral-tmp';
+    }
+    throw err;
+  }
+}
+
+function getPersistenceMode() {
+  return IS_SERVERLESS ? 'ephemeral-tmp' : 'disk';
 }
 
 async function upsertCustomEvent(event) {
@@ -401,4 +428,5 @@ module.exports = {
   getMergedEvents,
   filterEvents,
   getCacheStatus,
+  getPersistenceMode,
 };
