@@ -1,0 +1,122 @@
+[
+  {
+    "id": "pulled-siege",
+    "slug": "siege",
+    "name": "Siege",
+    "description": null,
+    "url": "https://siege.hackclub.com",
+    "status": "ongoing",
+    "startDate": null,
+    "endDate": null,
+    "announcedAt": "2026-12-15T10:58:49.104Z",
+    "format": "online",
+    "inPerson": null,
+    "projectTypes": [],
+    "slackChannel": null,
+    "slackUrl": null,
+    "requirements": "Pulled directly from program website (unlisted in Hack Club API)",
+    "pinned": false,
+    "logoUrl": "https://siege.hackclub.com/assets/mini-castle-6bc8acfa.webp",
+    "background": {
+      "type": "color",
+      "color": "#ec3750",
+      "imageUrl": null
+    },
+    "theme": {
+      "text": "#ffffff",
+      "textShadow": false,
+      "accent": "#ec3750",
+      "logoSize": 64,
+      "button": {
+        "color": "#ec3750",
+        "textColor": "#ffffff",
+        "borderRadius": 12,
+        "borderWidth": 0,
+        "borderColor": "#ec3750"
+      }
+    },
+    "source": "pulled",
+    "unlisted": true,
+    "pulledAt": "2026-12-15T10:58:49.104Z"
+  },
+  {
+    "id": "pulled-slushies",
+    "slug": "slushies",
+    "name": "Slushies",
+    "description": null,
+    "url": "https://slushies.hackclub.com",
+    "status": "ongoing",
+    "startDate": null,
+    "endDate": null,
+    "announcedAt": "2026-12-15T10:58:45.923Z",
+    "format": "online",
+    "inPerson": null,
+    "projectTypes": [],
+    "slackChannel": "C097GP305G8",
+    "slackUrl": "https://hackclub.slack.com/channels/C097GP305G8",
+    "requirements": "Pulled directly from program website (unlisted in Hack Club API)",
+    "pinned": false,
+    "logoUrl": "https://slushies.hackclub.com/Slushies-Logo.png",
+    "background": {
+      "type": "color",
+      "color": "#ec3750",
+      "imageUrl": null
+    },
+    "theme": {
+      "text": "#ffffff",
+      "textShadow": false,
+      "accent": "#ec3750",
+      "logoSize": 64,
+      "button": {
+        "color": "#ec3750",
+        "textColor": "#ffffff",
+        "borderRadius": 12,
+        "borderWidth": 0,
+        "borderColor": "#ec3750"
+      }
+    },
+    "source": "pulled",
+    "unlisted": true,
+    "pulledAt": "2026-12-15T10:58:45.923Z"
+  },
+  {
+    "id": "pulled-carnival",
+    "slug": "carnival",
+    "name": "Carnival YSWS",
+    "description": "Carnival YSWS - Build an extension or plugin, get a grant to upgrade your dev setup!",
+    "url": "https://carnival.hackclub.com",
+    "status": "ended",
+    "startDate": null,
+    "endDate": "2026-10-31",
+    "announcedAt": "2026-12-15T10:51:53.762Z",
+    "format": "online",
+    "inPerson": null,
+    "projectTypes": [],
+    "slackChannel": "C091ZRTMF16",
+    "slackUrl": "https://hackclub.slack.com/channels/C091ZRTMF16",
+    "requirements": "Pulled directly from program website (unlisted in Hack Club API)",
+    "pinned": false,
+    "logoUrl": "https://carnival.hackclub.com/favicon.png",
+    "background": {
+      "type": "color",
+      "color": "#ec3750",
+      "imageUrl": null
+    },
+    "theme": {
+      "text": "#ffffff",
+      "textShadow": false,
+      "accent": "#ec3750",
+      "logoSize": 64,
+      "button": {
+        "color": "#ec3750",
+        "textColor": "#ffffff",
+        "borderRadius": 12,
+        "borderWidth": 0,
+        "borderColor": "#ec3750"
+      }
+    },
+    "source": "pulled",
+    "unlisted": true,
+    "pulledAt": "2026-12-15T10:51:53.762Z"
+  }
+]

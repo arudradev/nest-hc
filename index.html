@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hack Club Events &amp; Programs Hub</title>
+    <meta
+      name="description"
+      content="Interactive Hack Club Events & Programs Hub + JSON API combining hackclub.com/api/v1/events, site-programs, and on-demand website pulling."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('hc-hub-theme');
+          var dark =
+            saved === 'dark' ||
+            (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.classList.add('dark');
+        } catch (_) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <div class="header-top">
+          <div class="brand-group">
+            <a
+              href="https://hackclub.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="brand-pill"
+            >
+              <span class="brand-dot" aria-hidden="true"></span>
+              Hack Club Hub
+            </a>
+            <div class="sync-status" id="sync-status" aria-live="polite">
+              <span class="sync-indicator"></span>
+              <span id="sync-text">Connecting to API...</span>
+            </div>
+          </div>
+
+          <div class="header-actions">
+            <button type="button" id="open-pull-modal" class="btn-primary header-action-btn">
+              + Pull Unlisted
+            </button>
+            <button type="button" id="open-api-modal" class="btn-secondary header-action-btn">
+              API Playground
+            </button>
+            <button
+              type="button"
+              id="theme-toggle"
+              class="btn-secondary icon-btn"
+              aria-label="Toggle dark mode"
+              title="Toggle dark / light theme"
+            >
+              <span id="theme-icon" aria-hidden="true">&#9790;</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-row">
+          <div class="hero-copy">
+            <h1>Events &amp; Programs</h1>
+            <p class="hero-subtitle">
+              Unified directory &amp; JSON API (<a href="/api/events" target="_blank" rel="noopener noreferrer" class="mono-link">/api/events</a>) merging
+              <a
+                href="https://hackclub.com/api/v1/events"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mono-link"
+                >v1/events</a
+              >,
+              <a
+                href="https://hackclub.com/api/site-programs"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mono-link"
+                >site-programs</a
+              >, and live website pulls.
+            </p>
+          </div>
+
+          <div class="stats-grid" aria-label="Event counts">
+            <button type="button" class="stat-card" data-status-jump="all">
+              <span class="stat-value" id="stat-total">—</span>
+              <span class="stat-label">Total</span>
+            </button>
+            <button type="button" class="stat-card stat-ongoing" data-status-jump="ongoing">
+              <span class="stat-value" id="stat-ongoing">—</span>
+              <span class="stat-label">Ongoing</span>
+            </button>
+            <button type="button" class="stat-card stat-upcoming" data-status-jump="upcoming">
+              <span class="stat-value" id="stat-upcoming">—</span>
+              <span class="stat-label">Upcoming</span>
+            </button>
+            <button type="button" class="stat-card stat-ended" data-status-jump="ended">
+              <span class="stat-value" id="stat-ended">—</span>
+              <span class="stat-label">Ended</span>
+            </button>
+            <button type="button" class="stat-card stat-unlisted" data-status-jump="unlisted">
+              <span class="stat-value" id="stat-unlisted">—</span>
+              <span class="stat-label">Unlisted</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <section class="controls-panel" aria-label="Filter and sort events">
+        <div class="controls-row-primary">
+          <label class="search-box" for="search-input">
+            <svg
+              class="search-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.35-4.35"></path>
+            </svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search 420+ programs, descriptions, locations, #slack... (Press /)"
+              autocomplete="off"
+            />
+            <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+            <button
+              type="button"
+              id="clear-search"
+              class="clear-search hidden"
+              aria-label="Clear search"
+            >
+              &times;
+            </button>
+          </label>
+
+          <div class="select-group">
+            <label class="select-wrap" for="source-select">
+              <span>Source</span>
+              <select id="source-select">
+                <option value="all">All sources</option>
+                <option value="official">Official API</option>
+                <option value="site-programs">Site Programs</option>
+                <option value="pulled">Pulled Websites</option>
+              </select>
+            </label>
+
+            <label class="select-wrap" for="format-select">
+              <span>Format</span>
+              <select id="format-select">
+                <option value="all">All formats</option>
+                <option value="online">Online</option>
+                <option value="in-person">In-person</option>
+                <option value="both">Hybrid</option>
+              </select>
+            </label>
+
+            <label class="select-wrap" for="sort-select">
+              <span>Sort</span>
+              <select id="sort-select">
+                <option value="featured">Active &amp; Pinned First</option>
+                <option value="deadline-asc">Soonest Deadline</option>
+                <option value="start-desc">Newest Start Date</option>
+                <option value="announced-desc">Recently Announced</option>
+                <option value="name-asc">Name (A–Z)</option>
+              </select>
+            </label>
+
+            <div class="view-toggle" role="group" aria-label="Layout view">
+              <button type="button" class="view-btn active" data-view="grid" title="Card grid view">
+                Grid
+              </button>
+              <button type="button" class="view-btn" data-view="table" title="Compact table view">
+                Table
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-row-secondary">
+          <div class="status-tabs" role="tablist" aria-label="Event status">
+            <button type="button" role="tab" class="status-tab active" data-status="all">
+              All <span class="tab-count" id="count-all">0</span>
+            </button>
+            <button type="button" role="tab" class="status-tab" data-status="ongoing">
+              Ongoing <span class="tab-count" id="count-ongoing">0</span>
+            </button>
+            <button type="button" role="tab" class="status-tab" data-status="upcoming">
+              Upcoming <span class="tab-count" id="count-upcoming">0</span>
+            </button>
+            <button type="button" role="tab" class="status-tab" data-status="ended">
+              Ended <span class="tab-count" id="count-ended">0</span>
+            </button>
+            <button type="button" role="tab" class="status-tab" data-status="unlisted">
+              Unlisted <span class="tab-count" id="count-unlisted">0</span>
+            </button>
+            <button type="button" role="tab" class="status-tab" data-status="saved">
+              &#9733; Saved <span class="tab-count" id="count-saved">0</span>
+            </button>
+          </div>
+
+          <div class="topic-chips" id="topic-chips" aria-label="Filter by project type">
+            <button type="button" class="chip active" data-topic="all">All Topics</button>
+          </div>
+        </div>
+
+        <div class="results-bar">
+          <p id="results-summary">Loading events...</p>
+          <div class="results-actions">
+            <button type="button" id="reset-filters" class="text-btn hidden">
+              Reset filters
+            </button>
+            <button type="button" id="refresh-btn" class="text-btn">
+              Refresh API
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner hidden" role="alert">
+        <div>
+          <strong>Unable to load live API data.</strong>
+          <span id="error-message"></span>
+        </div>
+        <button type="button" id="retry-btn" class="btn-secondary">Retry</button>
+      </div>
+
+      <section id="loading-skeleton" class="events-grid" aria-label="Loading events">
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+      </section>
+
+      <section id="timeline-section" class="timeline-section hidden" aria-label="Event timeline chart">
+        <div class="timeline-header">
+          <div>
+            <h2>Time Left &amp; Indefinite Events Timeline</h2>
+            <p class="timeline-subtitle" id="timeline-subtitle">
+              Months on the X-axis, active &amp; upcoming events on the Y-axis.
+            </p>
+          </div>
+          <div class="timeline-controls">
+            <div class="timeline-filter-group" role="group" aria-label="Timeline filter">
+              <button type="button" class="tl-btn active" data-tl-mode="all">
+                All Active &amp; &infin; <span id="tl-count-all">0</span>
+              </button>
+              <button type="button" class="tl-btn" data-tl-mode="urgent">
+                &le;14d Left <span id="tl-count-urgent">0</span>
+              </button>
+              <button type="button" class="tl-btn" data-tl-mode="timed">
+                With End Date <span id="tl-count-timed">0</span>
+              </button>
+              <button type="button" class="tl-btn" data-tl-mode="indefinite">
+                Indefinite (&infin;) <span id="tl-count-indef">0</span>
+              </button>
+            </div>
+            <button type="button" id="timeline-toggle" class="btn-secondary timeline-collapse-btn">
+              Collapse chart
+            </button>
+          </div>
+        </div>
+
+        <div class="timeline-legend">
+          <span class="legend-item">
+            <span class="legend-swatch swatch-urgent"></span> Ending soon (&le;14d)
+          </span>
+          <span class="legend-item">
+            <span class="legend-swatch swatch-ongoing"></span> Ongoing (time left)
+          </span>
+          <span class="legend-item">
+            <span class="legend-swatch swatch-upcoming"></span> Upcoming window
+          </span>
+          <span class="legend-item">
+            <span class="legend-swatch swatch-indefinite"></span> Runs indefinitely (&infin;)
+          </span>
+          <span class="legend-item">
+            <span class="legend-today"></span> Today
+          </span>
+        </div>
+
+        <div id="timeline-scroll" class="timeline-scroll">
+          <div id="timeline-chart" class="timeline-chart"></div>
+        </div>
+
+        <div id="timeline-empty" class="timeline-empty hidden">
+          No ongoing or upcoming events match your current timeline filter.
+        </div>
+      </section>
+
+      <section id="events-grid" class="events-grid hidden" aria-live="polite"></section>
+
+      <section id="events-table-wrap" class="events-table-wrap hidden" aria-live="polite">
+        <table class="events-table">
+          <thead>
+            <tr>
+              <th>Program</th>
+              <th>Status</th>
+              <th>Schedule / Time Left</th>
+              <th>Format</th>
+              <th>Topics</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="events-table-body"></tbody>
+        </table>
+      </section>
+
+      <div id="pagination-bar" class="pagination-bar hidden">
+        <p id="pagination-info"></p>
+        <div class="pagination-actions">
+          <button type="button" id="load-more-btn" class="btn-secondary">
+            Load more
+          </button>
+          <button type="button" id="show-all-btn" class="btn-primary">
+            Show all
+          </button>
+        </div>
+      </div>
+
+      <section id="empty-state" class="empty-state hidden">
+        <h2>No matching programs</h2>
+        <p id="empty-message">
+          Try clearing your search or switching status, format, or topic filters.
+        </p>
+        <div class="empty-actions">
+          <button type="button" id="empty-pull-btn" class="btn-primary hidden"></button>
+          <button type="button" id="empty-reset-btn" class="btn-secondary">
+            Show all programs
+          </button>
+        </div>
+        <p id="empty-pull-status" class="pull-feedback hidden"></p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>
+          Unified API:
+          <a href="/api/events" target="_blank" rel="noopener noreferrer">/api/events</a>
+          &middot;
+          <a
+            href="https://hackclub.com/api/v1/events"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Hack Club v1</a
+          >
+          &middot;
+          <a
+            href="https://hackclub.com/api/site-programs"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Site Programs</a
+          >
+        </p>
+        <p class="footer-meta" id="footer-meta"></p>
+      </div>
+    </footer>
+
+    <!-- Floating Timeline Tooltip -->
+    <div id="tl-tooltip" class="tl-tooltip hidden" role="tooltip"></div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Event Details Modal -->
+    <div id="event-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-backdrop" id="modal-backdrop"></div>
+      <div class="modal-panel">
+        <button type="button" id="modal-close" class="modal-close" aria-label="Close modal">
+          &times;
+        </button>
+        <div id="modal-banner" class="modal-banner"></div>
+        <div class="modal-body">
+          <div class="modal-badges" id="modal-badges"></div>
+          <h2 id="modal-title"></h2>
+          <p id="modal-description" class="modal-description"></p>
+          <dl class="modal-details" id="modal-details"></dl>
+          <div class="modal-links" id="modal-links"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pull Unlisted Program Modal -->
+    <div id="pull-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pull-modal-title">
+      <div class="modal-backdrop" id="pull-modal-backdrop"></div>
+      <div class="modal-panel pull-modal-panel">
+        <button type="button" id="pull-modal-close" class="modal-close" aria-label="Close modal">
+          &times;
+        </button>
+        <div class="modal-body">
+          <h2 id="pull-modal-title">Pull Unlisted Hack Club Program</h2>
+          <p class="modal-description">
+            Enter a program slug (like <code>carnival</code>) or full website URL. The backend
+            fetches metadata, dates, and Slack links and adds it to <code>/api/events</code>.
+          </p>
+
+          <form id="pull-form" class="pull-form">
+            <label class="form-field">
+              <span>Program slug or URL *</span>
+              <input
+                id="pull-target-input"
+                type="text"
+                placeholder="carnival  or  https://carnival.hackclub.com"
+                required
+              />
+            </label>
+
+            <div class="form-row-2">
+              <label class="form-field">
+                <span>Start date (optional override)</span>
+                <input id="pull-start-input" type="date" />
+              </label>
+              <label class="form-field">
+                <span>End date (optional override)</span>
+                <input id="pull-end-input" type="date" />
+              </label>
+            </div>
+
+            <div class="form-row-2">
+              <label class="form-field">
+                <span>Status override (optional)</span>
+                <select id="pull-status-select">
+                  <option value="">Auto-detect from dates</option>
+                  <option value="ongoing">Ongoing</option>
+                  <option value="upcoming">Upcoming</option>
+                  <option value="ended">Ended</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>Format</span>
+                <select id="pull-format-select">
+                  <option value="online">Online</option>
+                  <option value="in-person">In-person</option>
+                  <option value="both">Online &amp; In-person</option>
+                </select>
+              </label>
+            </div>
+
+            <p id="pull-form-feedback" class="pull-feedback hidden"></p>
+
+            <div class="pull-form-actions">
+              <button type="submit" id="pull-submit-btn" class="btn-primary">
+                Pull &amp; Add to API
+              </button>
+              <button type="button" id="pull-cancel-btn" class="btn-secondary">
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive API Playground Modal -->
+    <div id="api-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="api-modal-title">
+      <div class="modal-backdrop" id="api-modal-backdrop"></div>
+      <div class="modal-panel api-modal-panel">
+        <button type="button" id="api-modal-close" class="modal-close" aria-label="Close modal">
+          &times;
+        </button>
+        <div class="modal-body">
+          <h2 id="api-modal-title">API Playground</h2>
+          <p class="modal-description">
+            Query this server&rsquo;s JSON API directly or copy <code>curl</code> commands for your scripts.
+          </p>
+
+          <div class="api-presets" id="api-presets">
+            <button type="button" class="chip active" data-api-path="/api/events?limit=5">
+              GET /api/events?limit=5
+            </button>
+            <button type="button" class="chip" data-api-path="/api/events?status=ongoing&limit=5">
+              Ongoing
+            </button>
+            <button type="button" class="chip" data-api-path="/api/events?source=site-programs&limit=5">
+              Site Programs
+            </button>
+            <button type="button" class="chip" data-api-path="/api/events/carnival?pull=1">
+              Carnival (auto-pull)
+            </button>
+            <button type="button" class="chip" data-api-path="/api/health">
+              Health
+            </button>
+          </div>
+
+          <div class="api-runner-bar">
+            <input id="api-path-input" type="text" value="/api/events?limit=5" />
+            <button type="button" id="api-run-btn" class="btn-primary">Run</button>
+            <button type="button" id="api-copy-curl-btn" class="btn-secondary">Copy curl</button>
+          </div>
+
+          <pre id="api-output" class="api-output">Click "Run" to inspect live JSON...</pre>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
