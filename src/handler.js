@@ -225,6 +225,39 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
   const pathname = resolvePathname(reqUrl);
 
   try {
+    // Randomized security challenge generator endpoint
+    if (pathname === '/api/security/challenge' && req.method === 'GET') {
+      const rate = checkRateLimit(req, 'challenge', 30);
+      if (!rate.allowed) {
+        return sendError(
+          res,
+          429,
+          'rate_limited',
+          'Too many challenge requests.',
+          `Retry after ${rate.retryAfterSec}s.`,
+          { 'Retry-After': String(rate.retryAfterSec) }
+        );
+      }
+      if (isBlockedScraperUa(req)) {
+        return sendError(
+          res,
+          403,
+          'bot_blocked',
+          'Automated clients cannot request challenges.'
+        );
+      }
+      const ch = createChallenge(req);
+      return sendJson(res, 200, {
+        token: ch.token,
+        nonce: ch.nonce,
+        difficulty: ch.difficulty,
+        captchaMode: ch.captchaMode,
+        captchaPrompt: ch.captchaPrompt,
+        captchaSvg: ch.captchaSvg,
+        captchaOptions: ch.captchaOptions,
+      });
+    }
+
     // Browser security check verification endpoint
     if (pathname === '/api/security/verify' && req.method === 'POST') {
       const rate = checkRateLimit(req, 'verify', 25);
@@ -256,8 +289,8 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
       return sendJson(
         res,
         200,
-        { verified: true },
-        { 'Set-Cookie': buildClearanceCookie(req) }
+        { verified: true, gpuStatus: check.gpuStatus },
+        { 'Set-Cookie': buildClearanceCookie(req, check.fpHash) }
       );
     }
 
