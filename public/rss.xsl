@@ -11,28 +11,40 @@
         <title><xsl:value-of select="/rss/channel/title" /> — RSS Feed</title>
         <style>
           :root {
-            --bg: #f6f5f1;
-            --card: #ffffff;
-            --border: #e4e2da;
-            --ink: #121316;
-            --muted: #626670;
-            --soft: #efede7;
+            --bg: #eef1f7;
+            --canvas:
+              radial-gradient(860px 420px at 8% 0%, rgba(236, 55, 80, 0.14), transparent 62%),
+              radial-gradient(760px 440px at 92% 8%, rgba(56, 189, 248, 0.18), transparent 62%),
+              linear-gradient(180deg, #f5f7fb 0%, #e9edf5 100%);
+            --card: rgba(255, 255, 255, 0.64);
+            --border: rgba(255, 255, 255, 0.85);
+            --outer: rgba(15, 23, 42, 0.14);
+            --ink: #0f172a;
+            --muted: #526075;
+            --soft: rgba(255, 255, 255, 0.56);
             --accent: #ec3750;
           }
           @media (prefers-color-scheme: dark) {
             :root {
-              --bg: #0a0b0e;
-              --card: #13151c;
-              --border: #222531;
-              --ink: #f4f3ef;
-              --muted: #9398a6;
-              --soft: #1b1e28;
+              --bg: #07090e;
+              --canvas:
+                radial-gradient(860px 420px at 8% 0%, rgba(236, 55, 80, 0.18), transparent 62%),
+                radial-gradient(760px 440px at 92% 8%, rgba(56, 189, 248, 0.16), transparent 62%),
+                linear-gradient(180deg, #090b11 0%, #05070b 100%);
+              --card: rgba(18, 23, 34, 0.64);
+              --border: rgba(255, 255, 255, 0.16);
+              --outer: rgba(255, 255, 255, 0.12);
+              --ink: #f4f6fb;
+              --muted: #9aa4b8;
+              --soft: rgba(255, 255, 255, 0.06);
             }
           }
           body {
             margin: 0;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: var(--bg);
+            background-color: var(--bg);
+            background-image: var(--canvas);
+            background-attachment: fixed;
             color: var(--ink);
             line-height: 1.5;
           }
@@ -43,9 +55,11 @@
           }
           .banner {
             background: var(--card);
+            backdrop-filter: blur(20px) saturate(180%);
             border: 1px solid var(--border);
-            border-left: 4px solid var(--accent);
-            border-radius: 14px;
+            border-left: 3px solid var(--accent);
+            border-radius: 4px;
+            box-shadow: 0 1px 0 var(--border) inset, 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--outer);
             padding: 1.25rem 1.4rem;
             margin-bottom: 1rem;
           }
@@ -68,13 +82,14 @@
           .pill {
             display: inline-block;
             padding: 0.34rem 0.78rem;
-            border-radius: 999px;
+            border-radius: 2px;
             font-size: 0.8rem;
             font-weight: 600;
             text-decoration: none;
             background: var(--soft);
             color: var(--ink);
-            border: 1px solid var(--border);
+            border: 1px solid var(--outer);
+            box-shadow: 0 1px 0 var(--border) inset;
           }
           .pill.primary {
             background: var(--ink);
@@ -88,11 +103,12 @@
             width: 100%;
             box-sizing: border-box;
             padding: 0.65rem 0.9rem;
-            border: 1px solid var(--border);
-            border-radius: 10px;
+            border: 1px solid var(--outer);
+            border-radius: 3px;
             font: inherit;
             font-size: 0.92rem;
             background: var(--card);
+            backdrop-filter: blur(16px);
             color: var(--ink);
           }
           .search-wrap input:focus {
@@ -107,8 +123,10 @@
           }
           .item {
             background: var(--card);
+            backdrop-filter: blur(18px) saturate(175%);
             border: 1px solid var(--border);
-            border-radius: 12px;
+            box-shadow: 0 1px 0 var(--border) inset, 0 4px 14px -4px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--outer);
+            border-radius: 4px;
             padding: 1rem 1.15rem;
             margin-bottom: 0.75rem;
           }
@@ -142,9 +160,9 @@
           .cat {
             background: var(--soft);
             color: var(--ink);
-            border: 1px solid var(--border);
+            border: 1px solid var(--outer);
             padding: 0.12rem 0.48rem;
-            border-radius: 999px;
+            border-radius: 2px;
             font-weight: 600;
           }
         </style>
