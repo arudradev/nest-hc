@@ -133,6 +133,13 @@ const els = {
   rssCopySlackBtn: document.getElementById('rss-copy-slack-btn'),
   rssCopyUrlBtn: document.getElementById('rss-copy-url-btn'),
   rssOpenRawLink: document.getElementById('rss-open-raw-link'),
+  rssCaptchaGate: document.getElementById('rss-captcha-gate'),
+  rssCaptchaPrompt: document.getElementById('rss-captcha-prompt'),
+  rssCaptchaSvg: document.getElementById('rss-captcha-svg'),
+  rssCaptchaRefresh: document.getElementById('rss-captcha-refresh'),
+  rssCaptchaAnswer: document.getElementById('rss-captcha-answer'),
+  rssCaptchaSubmit: document.getElementById('rss-captcha-submit'),
+  rssCaptchaFeedback: document.getElementById('rss-captcha-feedback'),
   rssFeedList: document.getElementById('rss-feed-list'),
 };
 
@@ -1662,6 +1669,139 @@ function closeRssModal() {
   document.body.style.overflow = '';
 }
 
+let currentRssChallenge = null;
+let rssModalOpenedAt = Date.now();
+let rssPointerCount = 0;
+let rssKeyCount = 0;
+
+document.addEventListener(
+  'pointermove',
+  () => {
+    rssPointerCount++;
+  },
+  { passive: true }
+);
+document.addEventListener(
+  'keydown',
+  () => {
+    rssKeyCount++;
+  },
+  { passive: true }
+);
+
+function collectBrowserSecurityFingerprint() {
+  let vendor = '';
+  let renderer = '';
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        vendor = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || '';
+        renderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '';
+      }
+      if (!renderer) renderer = gl.getParameter(gl.RENDERER) || '';
+      if (!vendor) vendor = gl.getParameter(gl.VENDOR) || '';
+    }
+  } catch {
+    // ignore WebGL blocked
+  }
+
+  let canvasHash = '';
+  try {
+    const c = document.createElement('canvas');
+    c.width = 220;
+    c.height = 44;
+    const ctx = c.getContext('2d');
+    ctx.textBaseline = 'top';
+    ctx.font = '14px monospace';
+    ctx.fillStyle = '#ec3750';
+    ctx.fillRect(10, 8, 90, 22);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText('nest-hc#fp26', 14, 12);
+    const raw = c.toDataURL();
+    let hash = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      hash ^= raw.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    canvasHash = (hash >>> 0).toString(16).padStart(8, '0');
+  } catch {
+    canvasHash = '';
+  }
+
+  const suspects = [
+    '__playwright',
+    '__pw_manual',
+    'callPhantom',
+    '_phantom',
+    '__nightmare',
+    '__selenium_unwrapped',
+    '__webdriver_evaluate',
+  ];
+  const automationFlags = suspects.filter((k) => k in window);
+
+  return {
+    webdriver: Boolean(navigator.webdriver),
+    automationFlags,
+    webglVendor: String(vendor),
+    webglRenderer: String(renderer),
+    canvasHash,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    screenWidth: window.screen ? window.screen.width : 0,
+    screenHeight: window.screen ? window.screen.height : 0,
+    languagesCount: navigator.languages ? navigator.languages.length : 0,
+    pluginsCount: navigator.plugins ? navigator.plugins.length : 0,
+    hardwareConcurrency: navigator.hardwareConcurrency || 0,
+    platform: navigator.platform || '',
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    pointerEvents: rssPointerCount,
+    keyEvents: rssKeyCount,
+    interactionMs: Date.now() - rssModalOpenedAt,
+  };
+}
+
+async function solveSecurityPow(nonce, difficulty) {
+  const prefix = '0'.repeat(difficulty);
+  for (let i = 0; i < 250000; i++) {
+    const cand = i.toString(36);
+    const bytes = new TextEncoder().encode(`${nonce}:${cand}`);
+    const buf = await crypto.subtle.digest('SHA-256', bytes);
+    const arr = new Uint8Array(buf);
+    let hex = '';
+    for (let j = 0; j < arr.length; j++) {
+      hex += arr[j].toString(16).padStart(2, '0');
+    }
+    if (hex.startsWith(prefix)) return cand;
+  }
+  throw new Error('Security proof timed out');
+}
+
+async function loadRssCaptchaChallenge() {
+  els.rssCaptchaFeedback.classList.add('hidden');
+  els.rssCaptchaFeedback.classList.remove('is-error');
+  els.rssCaptchaPrompt.textContent = 'Loading arithmetic security check...';
+  try {
+    const res = await fetch('./api/security/challenge?scope=rss', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ch = await res.json();
+    currentRssChallenge = ch;
+    els.rssCaptchaPrompt.textContent = ch.captchaPrompt;
+    const svgDoc = new DOMParser().parseFromString(ch.captchaSvg, 'image/svg+xml');
+    if (svgDoc.documentElement && !svgDoc.querySelector('parsererror')) {
+      els.rssCaptchaSvg.replaceChildren(document.importNode(svgDoc.documentElement, true));
+    }
+    els.rssCaptchaAnswer.value = '';
+    els.rssCaptchaAnswer.focus();
+  } catch (err) {
+    els.rssCaptchaFeedback.classList.remove('hidden');
+    els.rssCaptchaFeedback.classList.add('is-error');
+    els.rssCaptchaFeedback.textContent = `Could not load check: ${err.message}`;
+  }
+}
+
 async function loadRssFeed(basePath) {
   currentRssBase = basePath;
   syncRssLinks();
@@ -1670,7 +1810,19 @@ async function loadRssFeed(basePath) {
 
   try {
     const res = await fetch(`.${basePath}`, { cache: 'no-store' });
+    if (res.status === 403) {
+      const errJson = await res.json().catch(() => ({}));
+      if (errJson?.error?.code === 'rss_captcha_required') {
+        rssModalOpenedAt = Date.now();
+        els.rssFeedSummary.textContent = 'Arithmetic verification required';
+        els.rssCaptchaGate.classList.remove('hidden');
+        await loadRssCaptchaChallenge();
+        return;
+      }
+      throw new Error(errJson?.error?.message || 'HTTP 403');
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    els.rssCaptchaGate.classList.add('hidden');
     const xmlText = await res.text();
     const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
     const parseErr = doc.querySelector('parsererror');
@@ -2004,6 +2156,57 @@ els.rssCopySlackBtn.addEventListener('click', async () => {
     showToast('Copied Slack /feed command to clipboard');
   } catch {
     showToast(`Slack command: ${cmd}`);
+  }
+});
+
+els.rssCaptchaRefresh.addEventListener('click', loadRssCaptchaChallenge);
+
+els.rssCaptchaGate.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentRssChallenge) return;
+  const answer = els.rssCaptchaAnswer.value.trim();
+  if (!answer) {
+    els.rssCaptchaFeedback.classList.remove('hidden');
+    els.rssCaptchaFeedback.classList.add('is-error');
+    els.rssCaptchaFeedback.textContent = 'Please enter the arithmetic answer.';
+    return;
+  }
+
+  els.rssCaptchaSubmit.disabled = true;
+  els.rssCaptchaSubmit.textContent = 'Verifying...';
+  els.rssCaptchaFeedback.classList.add('hidden');
+
+  try {
+    const solution = await solveSecurityPow(
+      currentRssChallenge.nonce,
+      currentRssChallenge.difficulty
+    );
+    const res = await fetch('./api/security/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'rss',
+        mode: 'captcha',
+        challengeToken: currentRssChallenge.token,
+        solution,
+        captchaAnswer: answer,
+        fingerprint: collectBrowserSecurityFingerprint(),
+      }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error?.message || `HTTP ${res.status}`);
+    }
+    showToast('RSS feed unlocked');
+    els.rssCaptchaGate.classList.add('hidden');
+    await loadRssFeed(currentRssBase);
+  } catch (err) {
+    els.rssCaptchaFeedback.classList.remove('hidden');
+    els.rssCaptchaFeedback.classList.add('is-error');
+    els.rssCaptchaFeedback.textContent = err.message;
+  } finally {
+    els.rssCaptchaSubmit.disabled = false;
+    els.rssCaptchaSubmit.textContent = 'Unlock RSS Feed';
   }
 });
 

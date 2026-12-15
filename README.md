@@ -97,7 +97,8 @@ If you still want a static-only GitHub Pages deploy of the official `v1/events` 
 
 ## Anti-Scraping Security Shield
 
-- **Randomized Visual CAPTCHA + Browser Integrity Gate (`/`):** First-time visitors solve a randomized server-generated SVG CAPTCHA (`code`, `math`, or `shapes` counting) paired with a WebGL GPU driver check (`SwiftShader` / `llvmpipe` / headless software renderer detection), canvas & automation hook inspection (`webdriver`, `$cdc_`, `__playwright`, zero-size viewport), interaction timing, and SHA-256 proof-of-work (`/api/security/verify`) to receive a signed `HttpOnly` `hc_clearance` cookie.
+- **Compulsory RSS Arithmetic CAPTCHA (`/api/v1/events/rss`):** Opening the RSS feed directly or via the UI modal requires solving a randomized lower-number `+`, `−`, `×`, or `÷` CAPTCHA + GPU/browser check to earn the signed `hc_rss_clearance` cookie.
+- **Optional First-Visit Check + Fraud Escalation (`/`):** Clean first-time visitors on `/` auto-verify via WebGL GPU driver, canvas & browser integrity checks in ~120ms (with an optional "Solve Optional CAPTCHA" button). If fraudulent activity is detected (tampered cookie, rapid burst, missing browser headers, software/headless GPU, or failed attempts), solving a randomized CAPTCHA becomes mandatory.
 - **Bot & Scraper Blocking:** Requests from known scraping/headless UAs (`curl`, `python-requests`, `scrapy`, `playwright`, `puppeteer`, `selenium`, etc.) are rejected with `403`.
 - **Protected APIs & Rate Limits:** `/api/events`, `/api/pull`, `/api/custom-events/*`, and `/data/events.json` require a valid `hc_clearance` cookie (or optional `x-api-key` matching `API_ACCESS_KEY`) and enforce per-IP sliding-window rate limits (`429`).
 - **Optional Env Vars:**

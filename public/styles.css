@@ -2072,6 +2072,60 @@ html.dark .tl-group-divider {
   color: var(--muted);
 }
 
+.rss-captcha-gate {
+  background: var(--soft-bg);
+  border: 1px solid var(--card-border-strong);
+  border-left: 3px solid var(--hc-red);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  margin-bottom: 0.9rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.rss-captcha-title {
+  margin: 0 0 0.7rem;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.rss-captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.rss-captcha-svg {
+  border: 1px solid var(--card-border-outer);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #f8fafc;
+  line-height: 0;
+}
+
+.rss-captcha-input-row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.rss-captcha-input-row input {
+  flex: 1 1 180px;
+  border: 1px solid var(--card-border-outer);
+  background: var(--card-bg);
+  border-radius: var(--radius-sm);
+  padding: 0.52rem 0.75rem;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.rss-captcha-input-row input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
 /* Footer */
 .site-footer {
   border-top: 1px solid var(--card-border);

@@ -1,12 +1,16 @@
 const crypto = require('node:crypto');
 
 const CLEARANCE_COOKIE = 'hc_clearance';
+const RSS_CLEARANCE_COOKIE = 'hc_rss_clearance';
 const CLEARANCE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const CHALLENGE_DIFFICULTY = 3; // '000...' hex prefix
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_API = 90;
 const RATE_LIMIT_PULL = 15;
+const BURST_WINDOW_MS = 10 * 1000;
+const BURST_THRESHOLD = 20;
+const FRAUD_TTL_MS = 15 * 60 * 1000;
 
 const SECRET =
   process.env.SECURITY_SECRET ||
@@ -24,6 +28,8 @@ const SOFTWARE_GPU_REGEX =
   /(swiftshader|llvmpipe|softpipe|mesa\s*offscreen|subzero|angle.*swiftshader|microsoft basic render)/i;
 
 const rateBuckets = new Map();
+const burstBuckets = new Map();
+const fraudScores = new Map();
 
 function signPayload(payloadB64) {
   return crypto
@@ -76,7 +82,11 @@ function parseCookies(req) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
   }
   return out;
 }
@@ -97,13 +107,115 @@ function hashUa(req) {
     .slice(0, 16);
 }
 
-function hasValidClearance(req) {
+function addFraudScore(req, points, reason) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  let entry = fraudScores.get(ip);
+  if (!entry || now > entry.expiresAt) {
+    entry = { score: 0, reasons: [], expiresAt: now + FRAUD_TTL_MS };
+  }
+  entry.score += points;
+  entry.expiresAt = now + FRAUD_TTL_MS;
+  if (reason && !entry.reasons.includes(reason)) {
+    entry.reasons.push(reason);
+  }
+  fraudScores.set(ip, entry);
+
+  if (fraudScores.size > 5000) {
+    for (const [k, v] of fraudScores.entries()) {
+      if (now > v.expiresAt) fraudScores.delete(k);
+    }
+  }
+  return entry;
+}
+
+function getFraudState(req) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const entry = fraudScores.get(ip);
+  let score = 0;
+  const reasons = [];
+
+  if (entry && now <= entry.expiresAt) {
+    score += entry.score;
+    reasons.push(...entry.reasons);
+  }
+
+  // Burst velocity check
+  let burst = burstBuckets.get(ip);
+  if (!burst || now > burst.resetAt) {
+    burst = { count: 0, resetAt: now + BURST_WINDOW_MS };
+    burstBuckets.set(ip, burst);
+  }
+  burst.count += 1;
+  if (burst.count > BURST_THRESHOLD) {
+    score += 2;
+    reasons.push('Rapid request burst detected');
+  }
+
+  // Missing standard browser headers often indicates scripted fetchers
+  if (!req.headers['accept-language']) {
+    score += 1;
+    reasons.push('Missing Accept-Language header');
+  }
+
+  const cookies = parseCookies(req);
+  if (cookies[CLEARANCE_COOKIE] && !hasValidClearance(req, { recordFraud: false })) {
+    score += 3;
+    reasons.push('Invalid or tampered clearance cookie');
+  }
+  if (
+    cookies[RSS_CLEARANCE_COOKIE] &&
+    !hasValidRssClearance(req, { recordFraud: false })
+  ) {
+    score += 3;
+    reasons.push('Invalid or tampered RSS clearance cookie');
+  }
+
+  return {
+    flagged: score >= 2,
+    score,
+    reasons,
+  };
+}
+
+function hasValidClearance(req, { recordFraud = true } = {}) {
   const cookies = parseCookies(req);
   const token = cookies[CLEARANCE_COOKIE];
+  if (!token) return false;
   const payload = verifySignedToken(token);
-  if (!payload || payload.type !== 'clearance') return false;
-  if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return false;
-  if (payload.ua !== hashUa(req)) return false;
+  if (
+    !payload ||
+    payload.type !== 'clearance' ||
+    typeof payload.exp !== 'number' ||
+    Date.now() > payload.exp ||
+    payload.ua !== hashUa(req)
+  ) {
+    if (recordFraud) {
+      addFraudScore(req, 3, 'Invalid or tampered clearance token');
+    }
+    return false;
+  }
+  return true;
+}
+
+function hasValidRssClearance(req, { recordFraud = true } = {}) {
+  const cookies = parseCookies(req);
+  const token = cookies[RSS_CLEARANCE_COOKIE];
+  if (!token) return false;
+  const payload = verifySignedToken(token);
+  if (
+    !payload ||
+    payload.type !== 'rss-clearance' ||
+    typeof payload.exp !== 'number' ||
+    Date.now() > payload.exp ||
+    payload.ua !== hashUa(req)
+  ) {
+    if (recordFraud) {
+      addFraudScore(req, 3, 'Invalid or tampered RSS clearance token');
+    }
+    return false;
+  }
   return true;
 }
 
@@ -185,19 +297,19 @@ function svgNoiseLayer(width, height, linesCount = 6, dotsCount = 26) {
 }
 
 function buildTextSvg(chars) {
-  const width = 260;
-  const height = 82;
+  const width = 270;
+  const height = 84;
   const palette = ['#0f172a', '#be123c', '#1d4ed8', '#6d28d9', '#047857'];
-  const step = Math.floor((width - 44) / chars.length);
-  const glyphs = chars
-    .split('')
+  const tokens = Array.isArray(chars) ? chars : chars.split('');
+  const step = Math.floor((width - 36) / tokens.length);
+  const glyphs = tokens
     .map((ch, idx) => {
-      const x = 28 + idx * step + randInt(-4, 5);
-      const y = 50 + randInt(-7, 8);
-      const rot = randInt(-22, 22);
-      const scale = (randInt(94, 114) / 100).toFixed(2);
+      const x = 22 + idx * step + randInt(-3, 4);
+      const y = 52 + randInt(-6, 7);
+      const rot = randInt(-18, 18);
+      const scale = (randInt(94, 112) / 100).toFixed(2);
       const color = randChoice(palette);
-      return `<text x="${x}" y="${y}" fill="${color}" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="30" font-weight="800" transform="rotate(${rot} ${x} ${y}) scale(${scale})">${ch}</text>`;
+      return `<text x="${x}" y="${y}" fill="${color}" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="28" font-weight="800" transform="rotate(${rot} ${x} ${y}) scale(${scale})">${ch}</text>`;
     })
     .join('');
 
@@ -208,13 +320,60 @@ function buildTextSvg(chars) {
   </svg>`;
 }
 
+function generateLowNumberArithmeticCaptcha() {
+  const ops = ['+', '-', '*', '/'];
+  const op = randChoice(ops);
+  let a;
+  let b;
+  let displayOp;
+  let ans;
+
+  if (op === '+') {
+    a = randInt(1, 15);
+    b = randInt(1, 15);
+    displayOp = '+';
+    ans = a + b;
+  } else if (op === '-') {
+    a = randInt(4, 18);
+    b = randInt(1, a - 1);
+    displayOp = '−';
+    ans = a - b;
+  } else if (op === '*') {
+    a = randInt(2, 9);
+    b = randInt(2, 9);
+    displayOp = '×';
+    ans = a * b;
+  } else {
+    // Exact integer division of small numbers
+    ans = randInt(2, 9);
+    b = randInt(2, 9);
+    a = ans * b;
+    displayOp = '÷';
+  }
+
+  const tokens = [...String(a), displayOp, ...String(b)];
+  return {
+    mode: 'arithmetic',
+    op,
+    prompt: `Solve this arithmetic check (${a} ${displayOp} ${b} style — enter a whole number):`.replace(
+      `${a} ${displayOp} ${b} style — `,
+      ''
+    ),
+    svg: buildTextSvg(tokens),
+    options: null,
+    answer: String(ans),
+  };
+}
+
 function drawShapeSvg(kind, cx, cy, size, color, rot) {
   if (kind === 'star') {
     const pts = [];
     for (let i = 0; i < 10; i++) {
       const r = i % 2 === 0 ? size : size * 0.45;
       const a = (Math.PI / 5) * i - Math.PI / 2;
-      pts.push(`${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`);
+      pts.push(
+        `${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`
+      );
     }
     return `<polygon points="${pts.join(' ')}" fill="${color}" transform="rotate(${rot} ${cx} ${cy})" />`;
   }
@@ -227,7 +386,6 @@ function drawShapeSvg(kind, cx, cy, size, color, rot) {
     ];
     return `<polygon points="${pts.join(' ')}" fill="${color}" transform="rotate(${rot} ${cx} ${cy})" />`;
   }
-  // triangle
   const pts = [
     `${cx},${cy - size}`,
     `${cx + size * 0.9},${cy + size * 0.8}`,
@@ -236,9 +394,16 @@ function drawShapeSvg(kind, cx, cy, size, color, rot) {
   return `<polygon points="${pts.join(' ')}" fill="${color}" transform="rotate(${rot} ${cx} ${cy})" />`;
 }
 
-function generateRandomizedCaptcha() {
-  const modes = ['code', 'math', 'shapes'];
-  const mode = randChoice(modes);
+function generateRandomizedCaptcha(scope = 'home') {
+  if (scope === 'rss') {
+    return generateLowNumberArithmeticCaptcha();
+  }
+
+  const mode = randChoice(['code', 'arithmetic', 'shapes']);
+
+  if (mode === 'arithmetic') {
+    return generateLowNumberArithmeticCaptcha();
+  }
 
   if (mode === 'code') {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -255,22 +420,6 @@ function generateRandomizedCaptcha() {
     };
   }
 
-  if (mode === 'math') {
-    const useSub = crypto.randomInt(0, 2) === 1;
-    const a = randInt(6, 19);
-    const b = randInt(2, useSub ? a - 1 : 9);
-    const expr = useSub ? `${a}-${b}` : `${a}+${b}`;
-    const ans = useSub ? a - b : a + b;
-    return {
-      mode: 'math',
-      prompt: 'Solve the distorted equation shown below:',
-      svg: buildTextSvg(expr),
-      options: null,
-      answer: String(ans),
-    };
-  }
-
-  // 'shapes': randomized visual counting challenge
   const targetKinds = [
     { kind: 'star', label: 'Crimson Stars', color: '#ec3750' },
     { kind: 'diamond', label: 'Blue Diamonds', color: '#2563eb' },
@@ -286,7 +435,6 @@ function generateRandomizedCaptcha() {
   for (let i = 0; i < targetCount; i++) items.push(target);
   for (let i = 0; i < decoyCount; i++) items.push(randChoice(decoys));
 
-  // Shuffle positions across slots so there's zero predictable layout
   for (let i = items.length - 1; i > 0; i--) {
     const j = crypto.randomInt(0, i + 1);
     [items[i], items[j]] = [items[j], items[i]];
@@ -320,18 +468,23 @@ function generateRandomizedCaptcha() {
   };
 }
 
-function evaluateFingerprint(fp) {
+function evaluateFingerprint(fp, { requireInteraction = true } = {}) {
   if (!fp || typeof fp !== 'object') {
-    return { ok: false, reason: 'Missing browser & GPU fingerprint' };
+    return { ok: false, hardBlock: true, reason: 'Missing browser & GPU fingerprint' };
   }
 
   if (fp.webdriver === true) {
-    return { ok: false, reason: 'Automated WebDriver environment detected' };
+    return {
+      ok: false,
+      hardBlock: true,
+      reason: 'Automated WebDriver environment detected',
+    };
   }
 
   if (Array.isArray(fp.automationFlags) && fp.automationFlags.length > 0) {
     return {
       ok: false,
+      hardBlock: true,
       reason: `Automation hook detected (${fp.automationFlags[0]})`,
     };
   }
@@ -342,23 +495,47 @@ function evaluateFingerprint(fp) {
     Number(fp.screenWidth) <= 0 ||
     Number(fp.screenHeight) <= 0
   ) {
-    return { ok: false, reason: 'Headless zero-dimension viewport detected' };
+    return {
+      ok: false,
+      hardBlock: true,
+      reason: 'Headless zero-dimension viewport detected',
+    };
   }
 
   if (Number(fp.languagesCount) <= 0) {
-    return { ok: false, reason: 'Browser locale signals missing' };
+    return {
+      ok: false,
+      hardBlock: true,
+      reason: 'Browser locale signals missing',
+    };
   }
 
   if (typeof fp.canvasHash !== 'string' || fp.canvasHash.length < 8) {
-    return { ok: false, reason: 'Canvas rendering verification failed' };
+    return {
+      ok: false,
+      hardBlock: false,
+      escalateCaptcha: true,
+      reason: 'Canvas rendering signal missing — solve CAPTCHA',
+    };
   }
 
-  if (Number(fp.interactionMs) < 250) {
-    return { ok: false, reason: 'Inhuman instantaneous submission speed' };
-  }
-
-  if (Number(fp.pointerEvents) + Number(fp.keyEvents) < 1) {
-    return { ok: false, reason: 'No human pointer or keyboard interaction detected' };
+  if (requireInteraction) {
+    if (Number(fp.interactionMs) < 250) {
+      return {
+        ok: false,
+        hardBlock: false,
+        escalateCaptcha: true,
+        reason: 'Submission too fast — verify manually',
+      };
+    }
+    if (Number(fp.pointerEvents) + Number(fp.keyEvents) < 1) {
+      return {
+        ok: false,
+        hardBlock: false,
+        escalateCaptcha: true,
+        reason: 'No human pointer or keyboard interaction detected',
+      };
+    }
   }
 
   const renderer = String(fp.webglRenderer || '');
@@ -366,13 +543,25 @@ function evaluateFingerprint(fp) {
   const combinedGpu = `${vendor} ${renderer}`.trim();
   const isSoftwareGpu = !combinedGpu || SOFTWARE_GPU_REGEX.test(combinedGpu);
 
-  // Block software/headless GPU drivers when paired with bot-like plugin/hardware signals
+  if (isSoftwareGpu && Number(fp.pluginsCount) === 0 && !requireInteraction) {
+    // During silent home check, escalate software GPU + 0 plugins to mandatory CAPTCHA
+    return {
+      ok: false,
+      hardBlock: false,
+      escalateCaptcha: true,
+      reason: `Suspicious GPU/plugin profile (${renderer || 'unavailable'})`,
+    };
+  }
+
   if (
     isSoftwareGpu &&
-    (Number(fp.pluginsCount) === 0 || Number(fp.pointerEvents) < 1)
+    requireInteraction &&
+    Number(fp.pluginsCount) === 0 &&
+    Number(fp.pointerEvents) < 1
   ) {
     return {
       ok: false,
+      hardBlock: true,
       reason: `Headless software GPU driver rejected (${renderer || 'unavailable'})`,
     };
   }
@@ -399,18 +588,29 @@ function evaluateFingerprint(fp) {
   };
 }
 
-function createChallenge(req) {
+function createChallenge(req, { scope = 'home', forceCaptcha = false } = {}) {
+  const cleanScope = scope === 'rss' ? 'rss' : 'home';
+  const fraud = getFraudState(req);
+  const captchaRequired =
+    cleanScope === 'rss' || Boolean(forceCaptcha) || fraud.flagged;
+
   const nonce = crypto.randomBytes(16).toString('hex');
-  const captcha = generateRandomizedCaptcha();
+  const captcha = generateRandomizedCaptcha(cleanScope);
+
   return {
+    scope: cleanScope,
     nonce,
     difficulty: CHALLENGE_DIFFICULTY,
+    captchaRequired,
+    fraudReasons: fraud.reasons,
     captchaMode: captcha.mode,
     captchaPrompt: captcha.prompt,
     captchaSvg: captcha.svg,
     captchaOptions: captcha.options,
     token: createSignedToken({
       type: 'challenge',
+      scope: cleanScope,
+      captchaRequired,
       nonce,
       ua: hashUa(req),
       answerHash: hashAnswer(nonce, captcha.answer),
@@ -420,18 +620,28 @@ function createChallenge(req) {
 }
 
 function verifyChallengeSolution(req, body) {
-  const { challengeToken, solution, captchaAnswer, fingerprint } = body || {};
+  const {
+    challengeToken,
+    solution,
+    captchaAnswer,
+    mode = 'captcha',
+    fingerprint,
+  } = body || {};
+
   const payload = verifySignedToken(challengeToken);
   if (!payload || payload.type !== 'challenge') {
+    addFraudScore(req, 3, 'Tampered challenge token');
     return { ok: false, reason: 'Invalid or tampered challenge token' };
   }
   if (Date.now() > payload.exp) {
     return { ok: false, reason: 'Security challenge expired' };
   }
   if (payload.ua !== hashUa(req)) {
+    addFraudScore(req, 3, 'User-Agent mismatch during verification');
     return { ok: false, reason: 'Browser signature mismatch' };
   }
   if (typeof solution !== 'string' || solution.length > 64) {
+    addFraudScore(req, 2, 'Missing PoW solution');
     return { ok: false, reason: 'Missing proof solution' };
   }
 
@@ -440,30 +650,66 @@ function verifyChallengeSolution(req, body) {
     .update(`${payload.nonce}:${solution}`)
     .digest('hex');
   if (!digest.startsWith('0'.repeat(CHALLENGE_DIFFICULTY))) {
+    addFraudScore(req, 2, 'Invalid PoW solution');
     return { ok: false, reason: 'Cryptographic proof failed' };
   }
 
-  const expectedHash = payload.answerHash;
-  const submittedHash = hashAnswer(payload.nonce, captchaAnswer);
-  if (
-    !expectedHash ||
-    expectedHash.length !== submittedHash.length ||
-    !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(submittedHash))
-  ) {
-    return { ok: false, reason: 'Incorrect CAPTCHA answer — try a new challenge' };
-  }
+  const isRss = payload.scope === 'rss';
+  const fraudNow = getFraudState(req);
+  const mustSolveCaptcha =
+    isRss || payload.captchaRequired || fraudNow.flagged || mode !== 'auto';
 
-  const fpCheck = evaluateFingerprint(fingerprint);
+  const fpCheck = evaluateFingerprint(fingerprint, {
+    requireInteraction: mustSolveCaptcha,
+  });
+
   if (!fpCheck.ok) {
+    if (fpCheck.hardBlock) {
+      addFraudScore(req, 4, fpCheck.reason);
+      return { ok: false, reason: fpCheck.reason };
+    }
+    if (fpCheck.escalateCaptcha && !mustSolveCaptcha) {
+      addFraudScore(req, 2, fpCheck.reason);
+      return {
+        ok: false,
+        escalateCaptcha: true,
+        reason: fpCheck.reason,
+      };
+    }
+    addFraudScore(req, 2, fpCheck.reason);
     return { ok: false, reason: fpCheck.reason };
   }
 
-  return { ok: true, fpHash: fpCheck.fpHash, gpuStatus: fpCheck.gpuStatus };
+  if (mustSolveCaptcha) {
+    const expectedHash = payload.answerHash;
+    const submittedHash = hashAnswer(payload.nonce, captchaAnswer);
+    if (
+      !expectedHash ||
+      expectedHash.length !== submittedHash.length ||
+      !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(submittedHash))
+    ) {
+      addFraudScore(req, 2, 'Failed CAPTCHA answer');
+      return {
+        ok: false,
+        escalateCaptcha: true,
+        reason: 'Incorrect CAPTCHA answer — please try again',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    scope: payload.scope,
+    fpHash: fpCheck.fpHash,
+    gpuStatus: fpCheck.gpuStatus,
+  };
 }
 
-function buildClearanceCookie(req, fpHash = '') {
+function buildClearanceCookie(req, fpHash = '', scope = 'home') {
+  const isRss = scope === 'rss';
+  const cookieName = isRss ? RSS_CLEARANCE_COOKIE : CLEARANCE_COOKIE;
   const token = createSignedToken({
-    type: 'clearance',
+    type: isRss ? 'rss-clearance' : 'clearance',
     ua: hashUa(req),
     fp: fpHash,
     exp: Date.now() + CLEARANCE_TTL_MS,
@@ -472,7 +718,7 @@ function buildClearanceCookie(req, fpHash = '') {
     req.headers['x-forwarded-proto'] === 'https' ||
     Boolean(req.socket?.encrypted);
   const parts = [
-    `${CLEARANCE_COOKIE}=${encodeURIComponent(token)}`,
+    `${cookieName}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'SameSite=Lax',
     'Path=/',
@@ -494,14 +740,29 @@ function getSecurityHeaders() {
 
 function renderSecurityCheckHtml(challenge) {
   const initialJson = JSON.stringify({
+    scope: challenge.scope,
     token: challenge.token,
     nonce: challenge.nonce,
     difficulty: challenge.difficulty,
+    captchaRequired: challenge.captchaRequired,
+    fraudReasons: challenge.fraudReasons,
     captchaMode: challenge.captchaMode,
     captchaPrompt: challenge.captchaPrompt,
     captchaSvg: challenge.captchaSvg,
     captchaOptions: challenge.captchaOptions,
   }).replace(/</g, '\\u003c');
+
+  const isRss = challenge.scope === 'rss';
+  const heading = isRss
+    ? 'RSS Feed Security Check'
+    : challenge.captchaRequired
+      ? 'Unusual Activity — Security Check'
+      : 'Verifying your browser';
+  const subtitle = isRss
+    ? 'Compulsory arithmetic check (+, −, ×, ÷) + GPU/browser verification required to open the RSS feed.'
+    : challenge.captchaRequired
+      ? 'Suspicious or automated activity was detected. Complete the CAPTCHA below to continue.'
+      : 'Running quick GPU driver & browser check. Solving the CAPTCHA is optional unless flagged.';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -509,7 +770,7 @@ function renderSecurityCheckHtml(challenge) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex,nofollow,noarchive" />
-  <title>Security Check — Hack Club Events Hub</title>
+  <title>${heading} — Hack Club Events Hub</title>
   <style>
     :root {
       --bg: #eef1f7;
@@ -681,8 +942,13 @@ function renderSecurityCheckHtml(challenge) {
       color: var(--bg);
       border-color: var(--ink);
     }
+    .actions-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
     .submit-btn {
-      width: 100%;
+      flex: 1 1 200px;
       padding: 0.64rem 1rem;
       border-radius: 2px;
       border: 1px solid var(--outer);
@@ -709,11 +975,9 @@ function renderSecurityCheckHtml(challenge) {
 </head>
 <body>
   <main class="shield">
-    <div class="tag"><span class="dot"></span> Anti-Bot Security Verification</div>
-    <h1>Verify you&rsquo;re human</h1>
-    <p class="sub">
-      Randomized visual CAPTCHA + GPU driver &amp; browser fingerprint check to block automated scrapers.
-    </p>
+    <div class="tag"><span class="dot"></span> ${isRss ? 'Compulsory RSS Security Check' : 'Anti-Bot Security Shield'}</div>
+    <h1 id="shield-title">${heading}</h1>
+    <p class="sub" id="shield-sub">${subtitle}</p>
 
     <div class="diag-grid">
       <div class="diag-item">GPU Driver<strong id="diag-gpu">Inspecting WebGL...</strong></div>
@@ -722,11 +986,11 @@ function renderSecurityCheckHtml(challenge) {
       <div class="diag-item">Hardware Threads<strong id="diag-hw">Checking...</strong></div>
     </div>
 
-    <form id="verify-form" class="captcha-box">
+    <form id="verify-form" class="captcha-box" style="${challenge.captchaRequired ? '' : 'display:none;'}">
       <p class="captcha-prompt" id="captcha-prompt"></p>
       <div class="captcha-svg-row">
         <div class="captcha-svg-wrap" id="captcha-svg"></div>
-        <button type="button" class="refresh-btn" id="new-captcha-btn">New Captcha</button>
+        <button type="button" class="refresh-btn" id="new-captcha-btn">New Problem</button>
       </div>
       <input
         id="captcha-input"
@@ -738,8 +1002,14 @@ function renderSecurityCheckHtml(challenge) {
       <div id="captcha-options" class="answer-options" style="display:none;"></div>
     </form>
 
-    <button type="button" id="verify-submit-btn" class="submit-btn">Verify &amp; Enter Site</button>
-    <div class="status" id="status">Complete the randomized challenge above to continue.</div>
+    <div class="actions-row">
+      <button type="button" id="verify-submit-btn" class="submit-btn" style="${challenge.captchaRequired ? '' : 'display:none;'}">
+        Verify &amp; Continue
+      </button>
+      ${challenge.captchaRequired ? '' : '<button type="button" id="optional-captcha-btn" class="refresh-btn">Solve Optional CAPTCHA</button>'}
+    </div>
+
+    <div class="status" id="status">${challenge.captchaRequired ? 'Complete the challenge above to continue.' : 'Checking browser & GPU automatically...'}</div>
     <noscript>
       <p style="color:#ec3750;margin-top:0.8rem;">
         JavaScript and cookies must be enabled to pass this security check.
@@ -754,14 +1024,19 @@ function renderSecurityCheckHtml(challenge) {
       var pointerEvents = 0;
       var keyEvents = 0;
       var selectedOption = '';
+      var manualMode = Boolean(challenge.captchaRequired);
 
+      var formEl = document.getElementById('verify-form');
       var promptEl = document.getElementById('captcha-prompt');
       var svgWrap = document.getElementById('captcha-svg');
       var inputEl = document.getElementById('captcha-input');
       var optionsEl = document.getElementById('captcha-options');
       var newBtn = document.getElementById('new-captcha-btn');
       var submitBtn = document.getElementById('verify-submit-btn');
+      var optBtn = document.getElementById('optional-captcha-btn');
       var statusEl = document.getElementById('status');
+      var titleEl = document.getElementById('shield-title');
+      var subEl = document.getElementById('shield-sub');
 
       document.addEventListener('pointermove', function () { pointerEvents++; }, { passive: true });
       document.addEventListener('pointerdown', function () { pointerEvents++; }, { passive: true });
@@ -844,6 +1119,28 @@ function renderSecurityCheckHtml(challenge) {
       document.getElementById('diag-hw').textContent =
         (navigator.hardwareConcurrency || '?') + ' cores · ' + (navigator.plugins ? navigator.plugins.length : 0) + ' plugins';
 
+      function collectFingerprint() {
+        return {
+          webdriver: Boolean(navigator.webdriver),
+          automationFlags: detectAutomationFlags(),
+          webglVendor: webgl.vendor,
+          webglRenderer: webgl.renderer,
+          canvasHash: canvasHash,
+          outerWidth: window.outerWidth,
+          outerHeight: window.outerHeight,
+          screenWidth: window.screen ? window.screen.width : 0,
+          screenHeight: window.screen ? window.screen.height : 0,
+          languagesCount: navigator.languages ? navigator.languages.length : 0,
+          pluginsCount: navigator.plugins ? navigator.plugins.length : 0,
+          hardwareConcurrency: navigator.hardwareConcurrency || 0,
+          platform: navigator.platform || '',
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          pointerEvents: pointerEvents,
+          keyEvents: keyEvents,
+          interactionMs: Date.now() - startedAt,
+        };
+      }
+
       function renderChallenge(ch) {
         challenge = ch;
         selectedOption = '';
@@ -871,8 +1168,18 @@ function renderSecurityCheckHtml(challenge) {
           optionsEl.style.display = 'none';
           inputEl.style.display = 'block';
           inputEl.value = '';
-          inputEl.focus();
+          if (manualMode) inputEl.focus();
         }
+      }
+
+      function showMandatoryCaptcha(reason) {
+        manualMode = true;
+        formEl.style.display = '';
+        submitBtn.style.display = '';
+        if (optBtn) optBtn.style.display = 'none';
+        titleEl.textContent = 'Security CAPTCHA Required';
+        if (reason) subEl.textContent = reason;
+        renderChallenge(challenge);
       }
 
       async function sha256Hex(str) {
@@ -898,70 +1205,65 @@ function renderSecurityCheckHtml(challenge) {
 
       async function refreshChallenge() {
         statusEl.className = 'status';
-        statusEl.textContent = 'Generating new randomized challenge...';
+        statusEl.textContent = 'Generating new randomized problem...';
         try {
-          var res = await fetch('/api/security/challenge', { cache: 'no-store' });
+          var url = '/api/security/challenge?scope=' + encodeURIComponent(challenge.scope || 'home');
+          var res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           var data = await res.json();
           renderChallenge(data);
-          statusEl.textContent = 'New randomized challenge ready.';
+          statusEl.textContent = 'New problem ready.';
         } catch (err) {
           statusEl.className = 'status err';
-          statusEl.textContent = 'Could not load new challenge: ' + err.message;
+          statusEl.textContent = 'Could not load new problem: ' + err.message;
         }
       }
 
-      async function submitVerification() {
-        var answer = challenge.captchaOptions ? selectedOption : inputEl.value.trim();
-        if (!answer) {
-          statusEl.className = 'status err';
-          statusEl.textContent = 'Please complete the CAPTCHA first.';
-          return;
+      async function submitVerification(mode) {
+        var answer = '';
+        if (mode === 'captcha') {
+          answer = challenge.captchaOptions ? selectedOption : inputEl.value.trim();
+          if (!answer) {
+            statusEl.className = 'status err';
+            statusEl.textContent = 'Please enter or select your answer first.';
+            return;
+          }
         }
 
         submitBtn.disabled = true;
         statusEl.className = 'status';
-        statusEl.textContent = 'Verifying GPU, fingerprint, and CAPTCHA...';
+        statusEl.textContent = mode === 'auto'
+          ? 'Verifying GPU driver & browser integrity...'
+          : 'Verifying CAPTCHA, GPU & fingerprint...';
 
         try {
           var solution = await solvePow(challenge.nonce, challenge.difficulty);
-          var fingerprint = {
-            webdriver: Boolean(navigator.webdriver),
-            automationFlags: detectAutomationFlags(),
-            webglVendor: webgl.vendor,
-            webglRenderer: webgl.renderer,
-            canvasHash: canvasHash,
-            outerWidth: window.outerWidth,
-            outerHeight: window.outerHeight,
-            screenWidth: window.screen ? window.screen.width : 0,
-            screenHeight: window.screen ? window.screen.height : 0,
-            languagesCount: navigator.languages ? navigator.languages.length : 0,
-            pluginsCount: navigator.plugins ? navigator.plugins.length : 0,
-            hardwareConcurrency: navigator.hardwareConcurrency || 0,
-            platform: navigator.platform || '',
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-            pointerEvents: pointerEvents,
-            keyEvents: keyEvents,
-            interactionMs: Date.now() - startedAt,
-          };
-
           var res = await fetch('/api/security/verify', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+              scope: challenge.scope || 'home',
+              mode: mode,
               challengeToken: challenge.token,
               solution: solution,
               captchaAnswer: answer,
-              fingerprint: fingerprint,
+              fingerprint: collectFingerprint(),
             }),
           });
           var body = await res.json().catch(function () { return {}; });
           if (!res.ok) {
+            if (body.error && body.error.code === 'captcha_escalated') {
+              showMandatoryCaptcha(body.error.message);
+              statusEl.className = 'status err';
+              statusEl.textContent = body.error.message;
+              submitBtn.disabled = false;
+              return;
+            }
             throw new Error((body.error && body.error.message) || 'Verification rejected');
           }
 
           statusEl.className = 'status ok';
-          statusEl.textContent = 'Verified — unlocking directory...';
+          statusEl.textContent = 'Verified — unlocking...';
           window.location.replace(window.location.pathname + window.location.search);
         } catch (err) {
           statusEl.className = 'status err';
@@ -971,13 +1273,26 @@ function renderSecurityCheckHtml(challenge) {
       }
 
       newBtn.addEventListener('click', refreshChallenge);
-      submitBtn.addEventListener('click', submitVerification);
+      submitBtn.addEventListener('click', function () { submitVerification('captcha'); });
       document.getElementById('verify-form').addEventListener('submit', function (e) {
         e.preventDefault();
-        submitVerification();
+        submitVerification('captcha');
       });
 
+      if (optBtn) {
+        optBtn.addEventListener('click', function () {
+          showMandatoryCaptcha('Optional CAPTCHA verification enabled.');
+          statusEl.textContent = 'Solve the challenge above and click Verify & Continue.';
+        });
+      }
+
       renderChallenge(challenge);
+
+      if (!challenge.captchaRequired) {
+        setTimeout(function () {
+          if (!manualMode) submitVerification('auto');
+        }, 120);
+      }
     })();
   </script>
 </body>
@@ -988,8 +1303,10 @@ module.exports = {
   RATE_LIMIT_API,
   RATE_LIMIT_PULL,
   hasValidClearance,
+  hasValidRssClearance,
   hasValidApiKey,
   isBlockedScraperUa,
+  getFraudState,
   checkRateLimit,
   createChallenge,
   verifyChallengeSolution,

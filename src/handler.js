@@ -22,6 +22,7 @@ const {
   RATE_LIMIT_API,
   RATE_LIMIT_PULL,
   hasValidClearance,
+  hasValidRssClearance,
   hasValidApiKey,
   isBlockedScraperUa,
   checkRateLimit,
@@ -246,11 +247,15 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
           'Automated clients cannot request challenges.'
         );
       }
-      const ch = createChallenge(req);
+      const scope = reqUrl.searchParams.get('scope') === 'rss' ? 'rss' : 'home';
+      const forceCaptcha = reqUrl.searchParams.get('force') === '1';
+      const ch = createChallenge(req, { scope, forceCaptcha });
       return sendJson(res, 200, {
+        scope: ch.scope,
         token: ch.token,
         nonce: ch.nonce,
         difficulty: ch.difficulty,
+        captchaRequired: ch.captchaRequired,
         captchaMode: ch.captchaMode,
         captchaPrompt: ch.captchaPrompt,
         captchaSvg: ch.captchaSvg,
@@ -283,14 +288,19 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
       const body = await readJsonBody(req);
       const check = verifyChallengeSolution(req, body);
       if (!check.ok) {
-        return sendError(res, 403, 'verification_failed', check.reason);
+        return sendError(
+          res,
+          403,
+          check.escalateCaptcha ? 'captcha_escalated' : 'verification_failed',
+          check.reason
+        );
       }
 
       return sendJson(
         res,
         200,
-        { verified: true, gpuStatus: check.gpuStatus },
-        { 'Set-Cookie': buildClearanceCookie(req, check.fpHash) }
+        { verified: true, scope: check.scope, gpuStatus: check.gpuStatus },
+        { 'Set-Cookie': buildClearanceCookie(req, check.fpHash, check.scope) }
       );
     }
 
@@ -320,7 +330,9 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
         );
       }
       if (!hasValidClearance(req)) {
-        const html = renderSecurityCheckHtml(createChallenge(req));
+        const html = renderSecurityCheckHtml(
+          createChallenge(req, { scope: 'home' })
+        );
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -359,6 +371,29 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
         })
       ) {
         return;
+      }
+
+      if (!hasValidApiKey(req) && !hasValidRssClearance(req)) {
+        const acceptsHtml = (req.headers.accept || '').includes('text/html');
+        if (acceptsHtml) {
+          const html = renderSecurityCheckHtml(
+            createChallenge(req, { scope: 'rss', forceCaptcha: true })
+          );
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...getSecurityHeaders(),
+          });
+          res.end(req.method === 'HEAD' ? undefined : html);
+          return;
+        }
+        return sendError(
+          res,
+          403,
+          'rss_captcha_required',
+          'Compulsory arithmetic CAPTCHA required to access the RSS feed.',
+          'Solve the arithmetic check in the RSS modal or open /api/v1/events/rss in a browser.'
+        );
       }
 
       const refresh = reqUrl.searchParams.get('refresh') === '1';

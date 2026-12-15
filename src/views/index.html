@@ -616,6 +616,32 @@
             </div>
           </div>
 
+          <form id="rss-captcha-gate" class="rss-captcha-gate hidden">
+            <p class="rss-captcha-title">
+              <strong>Compulsory RSS Security Check</strong> &mdash;
+              <span id="rss-captcha-prompt">Solve the arithmetic check to open the RSS feed:</span>
+            </p>
+            <div class="rss-captcha-row">
+              <div id="rss-captcha-svg" class="rss-captcha-svg"></div>
+              <button type="button" id="rss-captcha-refresh" class="btn-secondary">
+                New Problem
+              </button>
+            </div>
+            <div class="rss-captcha-input-row">
+              <input
+                id="rss-captcha-answer"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder="Enter whole number answer..."
+              />
+              <button type="submit" id="rss-captcha-submit" class="btn-primary">
+                Unlock RSS Feed
+              </button>
+            </div>
+            <p id="rss-captcha-feedback" class="pull-feedback hidden"></p>
+          </form>
+
           <div id="rss-feed-list" class="rss-feed-list" aria-live="polite"></div>
         </div>
       </div>
