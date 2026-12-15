@@ -10,11 +10,30 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title><xsl:value-of select="/rss/channel/title" /> — RSS Feed</title>
         <style>
+          :root {
+            --bg: #f6f5f1;
+            --card: #ffffff;
+            --border: #e4e2da;
+            --ink: #121316;
+            --muted: #626670;
+            --soft: #efede7;
+            --accent: #ec3750;
+          }
+          @media (prefers-color-scheme: dark) {
+            :root {
+              --bg: #0a0b0e;
+              --card: #13151c;
+              --border: #222531;
+              --ink: #f4f3ef;
+              --muted: #9398a6;
+              --soft: #1b1e28;
+            }
+          }
           body {
             margin: 0;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #f5f7fb;
-            color: #17171d;
+            background: var(--bg);
+            color: var(--ink);
             line-height: 1.5;
           }
           .wrap {
@@ -23,41 +42,44 @@
             padding: 2rem 1rem 3rem;
           }
           .banner {
-            background: #ffffff;
-            border: 1px solid #e3e8f0;
-            border-left: 5px solid #ec3750;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-left: 4px solid var(--accent);
             border-radius: 14px;
             padding: 1.25rem 1.4rem;
             margin-bottom: 1rem;
           }
           .banner h1 {
-            margin: 0 0 0.35rem;
-            font-size: 1.5rem;
+            margin: 0 0 0.3rem;
+            font-size: 1.55rem;
+            letter-spacing: -0.025em;
           }
           .banner p {
-            margin: 0 0 0.75rem;
-            color: #5a6475;
-            font-size: 0.94rem;
+            margin: 0 0 0.85rem;
+            color: var(--muted);
+            font-size: 0.92rem;
           }
           .pills {
             display: flex;
             flex-wrap: wrap;
-            gap: 0.5rem;
+            gap: 0.45rem;
             align-items: center;
           }
           .pill {
             display: inline-block;
-            padding: 0.32rem 0.75rem;
+            padding: 0.34rem 0.78rem;
             border-radius: 999px;
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             font-weight: 600;
             text-decoration: none;
-            background: #edf1f7;
-            color: #17171d;
+            background: var(--soft);
+            color: var(--ink);
+            border: 1px solid var(--border);
           }
           .pill.primary {
-            background: #ec3750;
-            color: #ffffff;
+            background: var(--ink);
+            color: var(--bg);
+            border-color: transparent;
           }
           .search-wrap {
             margin-bottom: 0.85rem;
@@ -65,59 +87,63 @@
           .search-wrap input {
             width: 100%;
             box-sizing: border-box;
-            padding: 0.68rem 0.9rem;
-            border: 1px solid #e3e8f0;
+            padding: 0.65rem 0.9rem;
+            border: 1px solid var(--border);
             border-radius: 10px;
             font: inherit;
-            font-size: 0.94rem;
-            background: #ffffff;
-            color: #17171d;
+            font-size: 0.92rem;
+            background: var(--card);
+            color: var(--ink);
           }
           .search-wrap input:focus {
             outline: none;
-            border-color: #ec3750;
+            border-color: var(--ink);
           }
           .meta {
-            font-size: 0.82rem;
-            color: #5a6475;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.78rem;
+            color: var(--muted);
             margin-bottom: 1rem;
           }
           .item {
-            background: #ffffff;
-            border: 1px solid #e3e8f0;
-            border-radius: 14px;
-            padding: 1rem 1.2rem;
-            margin-bottom: 0.85rem;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1rem 1.15rem;
+            margin-bottom: 0.75rem;
           }
           .item h2 {
-            margin: 0 0 0.3rem;
-            font-size: 1.1rem;
+            margin: 0 0 0.25rem;
+            font-size: 1.08rem;
+            letter-spacing: -0.015em;
           }
           .item h2 a {
-            color: #17171d;
+            color: var(--ink);
             text-decoration: none;
           }
           .item h2 a:hover {
-            color: #ec3750;
+            color: var(--accent);
             text-decoration: underline;
           }
           .item p {
             margin: 0 0 0.55rem;
-            color: #4a5568;
-            font-size: 0.92rem;
+            color: var(--muted);
+            font-size: 0.9rem;
           }
           .item-foot {
             display: flex;
             flex-wrap: wrap;
-            gap: 0.4rem;
+            gap: 0.38rem;
             align-items: center;
-            font-size: 0.78rem;
-            color: #5a6475;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.74rem;
+            color: var(--muted);
           }
           .cat {
-            background: #edf1f7;
-            color: #17171d;
-            padding: 0.14rem 0.5rem;
+            background: var(--soft);
+            color: var(--ink);
+            border: 1px solid var(--border);
+            padding: 0.12rem 0.48rem;
             border-radius: 999px;
             font-weight: 600;
           }

@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -35,8 +35,8 @@
   </head>
   <body>
     <header class="site-header">
-      <div class="container header-inner">
-        <div class="header-top">
+      <nav class="top-nav">
+        <div class="container nav-inner">
           <div class="brand-group">
             <a
               href="https://hackclub.com"
@@ -45,11 +45,13 @@
               class="brand-pill"
             >
               <span class="brand-dot" aria-hidden="true"></span>
-              Hack Club Hub
+              <span>Hack Club</span>
+              <span class="brand-sep">/</span>
+              <span class="brand-sub">Index</span>
             </a>
             <div class="sync-status" id="sync-status" aria-live="polite">
               <span class="sync-indicator"></span>
-              <span id="sync-text">Connecting to API...</span>
+              <span id="sync-text">Connecting...</span>
             </div>
           </div>
 
@@ -61,7 +63,7 @@
               RSS Feed
             </button>
             <button type="button" id="open-api-modal" class="btn-secondary header-action-btn">
-              API Playground
+              API
             </button>
             <button
               type="button"
@@ -74,12 +76,15 @@
             </button>
           </div>
         </div>
+      </nav>
 
+      <div class="container header-inner">
         <div class="hero-row">
           <div class="hero-copy">
+            <span class="eyebrow">Directory &amp; Live JSON / RSS Feed</span>
             <h1>Events &amp; Programs</h1>
             <p class="hero-subtitle">
-              Unified directory &amp; JSON API (<a href="/api/events" target="_blank" rel="noopener noreferrer" class="mono-link">/api/events</a>) merging
+              Unified index merging
               <a
                 href="https://hackclub.com/api/v1/events"
                 target="_blank"
@@ -93,7 +98,8 @@
                 rel="noopener noreferrer"
                 class="mono-link"
                 >site-programs</a
-              >, and live website pulls.
+              >, and live website pulls via
+              <a href="/api/events" target="_blank" rel="noopener noreferrer" class="mono-link">/api/events</a>.
             </p>
           </div>
 
