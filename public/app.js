@@ -120,12 +120,17 @@ const els = {
   apiRunBtn: document.getElementById('api-run-btn'),
   apiCopyCurlBtn: document.getElementById('api-copy-curl-btn'),
   apiOutput: document.getElementById('api-output'),
+  openFilteredRssBtn: document.getElementById('open-filtered-rss'),
+  timelineRssBtn: document.getElementById('timeline-rss-btn'),
   openRssModalBtn: document.getElementById('open-rss-modal'),
   rssModal: document.getElementById('rss-modal'),
   rssModalBackdrop: document.getElementById('rss-modal-backdrop'),
   rssModalClose: document.getElementById('rss-modal-close'),
   rssPresets: document.getElementById('rss-presets'),
+  rssSearchInput: document.getElementById('rss-search-input'),
+  rssClearSearch: document.getElementById('rss-clear-search'),
   rssFeedSummary: document.getElementById('rss-feed-summary'),
+  rssCopySlackBtn: document.getElementById('rss-copy-slack-btn'),
   rssCopyUrlBtn: document.getElementById('rss-copy-url-btn'),
   rssOpenRawLink: document.getElementById('rss-open-raw-link'),
   rssFeedList: document.getElementById('rss-feed-list'),
@@ -883,6 +888,16 @@ function openModal(event) {
   apiLinkBtn.textContent = 'View JSON';
   els.modalLinks.appendChild(apiLinkBtn);
 
+  const rssLinkBtn = document.createElement('button');
+  rssLinkBtn.type = 'button';
+  rssLinkBtn.className = 'btn-secondary';
+  rssLinkBtn.textContent = 'Program RSS';
+  rssLinkBtn.addEventListener('click', () => {
+    closeModal();
+    openRssModal('/api/v1/events/rss', event.name);
+  });
+  els.modalLinks.appendChild(rssLinkBtn);
+
   if (event.source === 'pulled' || event.source === 'site-programs+pulled') {
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
@@ -1537,12 +1552,109 @@ function closePullModal() {
   document.body.style.overflow = '';
 }
 
-let currentRssPath = '/api/v1/events/rss?status=ongoing';
+let currentRssBase = '/api/v1/events/rss?status=ongoing';
+let currentRssQuery = '';
+let loadedRssItems = [];
+let loadedRssLastBuild = '';
 
-function openRssModal() {
+function buildRssPath(basePath, query) {
+  const url = new URL(basePath, 'http://localhost');
+  if (query && query.trim()) {
+    url.searchParams.set('q', query.trim());
+  } else {
+    url.searchParams.delete('q');
+  }
+  return url.pathname + url.search;
+}
+
+function buildContextualRssBase() {
+  const params = new URLSearchParams();
+  if (['ongoing', 'upcoming', 'ended', 'unlisted'].includes(state.status)) {
+    params.set('status', state.status);
+  }
+  if (state.sourceFilter !== 'all') params.set('source', state.sourceFilter);
+  if (state.format !== 'all') params.set('format', state.format);
+  const qs = params.toString();
+  return qs ? `/api/v1/events/rss?${qs}` : '/api/v1/events/rss';
+}
+
+function syncRssLinks() {
+  const fullPath = buildRssPath(currentRssBase, currentRssQuery);
+  els.rssOpenRawLink.href = `.${fullPath}`;
+  els.rssClearSearch.classList.toggle('hidden', currentRssQuery.length === 0);
+  return fullPath;
+}
+
+function renderRssFeedItems() {
+  syncRssLinks();
+  const q = currentRssQuery.trim().toLowerCase();
+  const matching = q
+    ? loadedRssItems.filter((item) => item.haystack.includes(q))
+    : loadedRssItems;
+
+  els.rssFeedSummary.textContent = `${matching.length} of ${loadedRssItems.length} events in feed${
+    loadedRssLastBuild ? ` · Updated ${formatDate(loadedRssLastBuild)}` : ''
+  }`;
+
+  if (matching.length === 0) {
+    const empty = document.createElement('p');
+    empty.textContent = q
+      ? `No events match "${currentRssQuery}" in this feed.`
+      : 'No events currently in this feed filter.';
+    els.rssFeedList.replaceChildren(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of matching) {
+    const card = document.createElement('article');
+    card.className = 'rss-feed-item';
+
+    const h3 = document.createElement('h3');
+    if (item.link) {
+      const a = document.createElement('a');
+      a.href = item.link;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = item.title;
+      h3.appendChild(a);
+    } else {
+      h3.textContent = item.title;
+    }
+
+    const p = document.createElement('p');
+    p.textContent = item.desc;
+
+    const meta = document.createElement('div');
+    meta.className = 'rss-feed-meta';
+    if (item.pubDate) {
+      const dateSpan = document.createElement('span');
+      dateSpan.textContent = formatDate(item.pubDate) || item.pubDate;
+      meta.appendChild(dateSpan);
+    }
+    for (const cat of item.cats) {
+      const badge = document.createElement('span');
+      badge.className = 'topic-tag';
+      badge.textContent = cat;
+      meta.appendChild(badge);
+    }
+
+    card.append(h3, p, meta);
+    frag.appendChild(card);
+  }
+  els.rssFeedList.replaceChildren(frag);
+}
+
+function openRssModal(basePath = currentRssBase, searchQuery = '') {
+  currentRssBase = basePath;
+  currentRssQuery = searchQuery;
+  els.rssSearchInput.value = searchQuery;
+  els.rssPresets.querySelectorAll('.chip').forEach((c) => {
+    c.classList.toggle('active', c.dataset.rssBase === basePath);
+  });
   els.rssModal.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
-  loadRssFeed(currentRssPath);
+  loadRssFeed(basePath);
 }
 
 function closeRssModal() {
@@ -1550,35 +1662,23 @@ function closeRssModal() {
   document.body.style.overflow = '';
 }
 
-async function loadRssFeed(rssPath) {
-  currentRssPath = rssPath;
-  els.rssOpenRawLink.href = `.${rssPath}`;
+async function loadRssFeed(basePath) {
+  currentRssBase = basePath;
+  syncRssLinks();
   els.rssFeedSummary.textContent = 'Loading RSS feed...';
   els.rssFeedList.replaceChildren();
 
   try {
-    const res = await fetch(`.${rssPath}`, { cache: 'no-store' });
+    const res = await fetch(`.${basePath}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const xmlText = await res.text();
     const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
     const parseErr = doc.querySelector('parsererror');
     if (parseErr) throw new Error('Could not parse RSS XML');
 
-    const items = [...doc.querySelectorAll('channel > item')];
-    const lastBuild = doc.querySelector('channel > lastBuildDate')?.textContent || '';
-    els.rssFeedSummary.textContent = `${items.length} events in feed${
-      lastBuild ? ` · Updated ${formatDate(lastBuild)}` : ''
-    }`;
-
-    if (items.length === 0) {
-      const empty = document.createElement('p');
-      empty.textContent = 'No events currently in this feed filter.';
-      els.rssFeedList.appendChild(empty);
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    for (const item of items) {
+    loadedRssLastBuild =
+      doc.querySelector('channel > lastBuildDate')?.textContent || '';
+    loadedRssItems = [...doc.querySelectorAll('channel > item')].map((item) => {
       const title = item.querySelector('title')?.textContent?.trim() || 'Untitled';
       const link = safeHttpUrl(item.querySelector('link')?.textContent);
       const desc = item.querySelector('description')?.textContent?.trim() || '';
@@ -1586,43 +1686,17 @@ async function loadRssFeed(rssPath) {
       const cats = [...item.querySelectorAll('category')]
         .map((c) => c.textContent?.trim())
         .filter(Boolean);
+      return {
+        title,
+        link,
+        desc,
+        pubDate,
+        cats,
+        haystack: [title, desc, ...cats].join(' ').toLowerCase(),
+      };
+    });
 
-      const card = document.createElement('article');
-      card.className = 'rss-feed-item';
-
-      const h3 = document.createElement('h3');
-      if (link) {
-        const a = document.createElement('a');
-        a.href = link;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.textContent = title;
-        h3.appendChild(a);
-      } else {
-        h3.textContent = title;
-      }
-
-      const p = document.createElement('p');
-      p.textContent = desc;
-
-      const meta = document.createElement('div');
-      meta.className = 'rss-feed-meta';
-      if (pubDate) {
-        const dateSpan = document.createElement('span');
-        dateSpan.textContent = formatDate(pubDate) || pubDate;
-        meta.appendChild(dateSpan);
-      }
-      for (const cat of cats) {
-        const badge = document.createElement('span');
-        badge.className = 'topic-tag';
-        badge.textContent = cat;
-        meta.appendChild(badge);
-      }
-
-      card.append(h3, p, meta);
-      frag.appendChild(card);
-    }
-    els.rssFeedList.replaceChildren(frag);
+    renderRssFeedItems();
   } catch (err) {
     els.rssFeedSummary.textContent = `Could not load feed (${err.message})`;
   }
@@ -1875,25 +1949,55 @@ els.pullForm.addEventListener('submit', async (e) => {
   }
 });
 
-els.openRssModalBtn.addEventListener('click', openRssModal);
+els.openRssModalBtn.addEventListener('click', () =>
+  openRssModal(currentRssBase, currentRssQuery)
+);
+els.openFilteredRssBtn.addEventListener('click', () =>
+  openRssModal(buildContextualRssBase(), state.search.trim())
+);
+els.timelineRssBtn.addEventListener('click', () =>
+  openRssModal('/api/v1/events/rss?status=ongoing', state.search.trim())
+);
 els.rssModalClose.addEventListener('click', closeRssModal);
 els.rssModalBackdrop.addEventListener('click', closeRssModal);
+
+els.rssSearchInput.addEventListener('input', (e) => {
+  currentRssQuery = e.target.value;
+  renderRssFeedItems();
+});
+
+els.rssClearSearch.addEventListener('click', () => {
+  currentRssQuery = '';
+  els.rssSearchInput.value = '';
+  els.rssSearchInput.focus();
+  renderRssFeedItems();
+});
 
 els.rssPresets.addEventListener('click', (e) => {
   const btn = e.target.closest('.chip');
   if (!btn) return;
   els.rssPresets.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
   btn.classList.add('active');
-  loadRssFeed(btn.dataset.rssPath);
+  loadRssFeed(btn.dataset.rssBase);
 });
 
 els.rssCopyUrlBtn.addEventListener('click', async () => {
-  const fullUrl = `${window.location.origin}${currentRssPath}`;
+  const fullUrl = `${window.location.origin}${syncRssLinks()}`;
   try {
     await navigator.clipboard.writeText(fullUrl);
     showToast('Copied RSS feed URL to clipboard');
   } catch {
     showToast(`RSS URL: ${fullUrl}`);
+  }
+});
+
+els.rssCopySlackBtn.addEventListener('click', async () => {
+  const cmd = `/feed subscribe ${window.location.origin}${syncRssLinks()}`;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    showToast('Copied Slack /feed command to clipboard');
+  } catch {
+    showToast(`Slack command: ${cmd}`);
   }
 });
 

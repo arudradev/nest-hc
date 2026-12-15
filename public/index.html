@@ -228,6 +228,9 @@
         <div class="results-bar">
           <p id="results-summary">Loading events...</p>
           <div class="results-actions">
+            <button type="button" id="open-filtered-rss" class="text-btn">
+              RSS for this view
+            </button>
             <button type="button" id="reset-filters" class="text-btn hidden">
               Reset filters
             </button>
@@ -278,6 +281,9 @@
                 Indefinite (&infin;) <span id="tl-count-indef">0</span>
               </button>
             </div>
+            <button type="button" id="timeline-rss-btn" class="btn-secondary timeline-collapse-btn">
+              Live RSS
+            </button>
             <button type="button" id="timeline-toggle" class="btn-secondary timeline-collapse-btn">
               Collapse chart
             </button>
@@ -541,23 +547,54 @@
           </p>
 
           <div class="api-presets" id="rss-presets">
-            <button type="button" class="chip active" data-rss-path="/api/v1/events/rss?status=ongoing">
+            <button type="button" class="chip active" data-rss-base="/api/v1/events/rss?status=ongoing">
               Live Events
             </button>
-            <button type="button" class="chip" data-rss-path="/api/v1/events/rss?status=upcoming">
-              Upcoming Events
+            <button type="button" class="chip" data-rss-base="/api/v1/events/rss?status=upcoming">
+              Upcoming
             </button>
-            <button type="button" class="chip" data-rss-path="/api/v1/events/rss">
+            <button type="button" class="chip" data-rss-base="/api/v1/events/rss">
               All Programs
             </button>
-            <button type="button" class="chip" data-rss-path="/api/v1/events/rss?source=unlisted">
-              Unlisted / Site Programs
+            <button type="button" class="chip" data-rss-base="/api/v1/events/rss?source=unlisted">
+              Unlisted
             </button>
           </div>
+
+          <label class="search-box rss-search-box" for="rss-search-input">
+            <svg
+              class="search-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.35-4.35"></path>
+            </svg>
+            <input
+              id="rss-search-input"
+              type="search"
+              placeholder="Search inside this RSS feed (e.g. hardware, game, carnival)..."
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              id="rss-clear-search"
+              class="clear-search hidden"
+              aria-label="Clear feed search"
+            >
+              &times;
+            </button>
+          </label>
 
           <div class="rss-toolbar">
             <span id="rss-feed-summary" class="rss-feed-summary">Loading feed...</span>
             <div class="rss-toolbar-actions">
+              <button type="button" id="rss-copy-slack-btn" class="btn-secondary">
+                Copy Slack /feed
+              </button>
               <button type="button" id="rss-copy-url-btn" class="btn-secondary">
                 Copy Feed Link
               </button>

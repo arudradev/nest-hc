@@ -1769,6 +1769,10 @@ body {
 }
 
 /* RSS Feed Viewer Modal */
+.rss-search-box {
+  margin-bottom: 0.85rem;
+}
+
 .rss-toolbar {
   display: flex;
   align-items: center;

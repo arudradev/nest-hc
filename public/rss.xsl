@@ -28,7 +28,7 @@
             border-left: 5px solid #ec3750;
             border-radius: 14px;
             padding: 1.25rem 1.4rem;
-            margin-bottom: 1.25rem;
+            margin-bottom: 1rem;
           }
           .banner h1 {
             margin: 0 0 0.35rem;
@@ -58,6 +58,24 @@
           .pill.primary {
             background: #ec3750;
             color: #ffffff;
+          }
+          .search-wrap {
+            margin-bottom: 0.85rem;
+          }
+          .search-wrap input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 0.68rem 0.9rem;
+            border: 1px solid #e3e8f0;
+            border-radius: 10px;
+            font: inherit;
+            font-size: 0.94rem;
+            background: #ffffff;
+            color: #17171d;
+          }
+          .search-wrap input:focus {
+            outline: none;
+            border-color: #ec3750;
           }
           .meta {
             font-size: 0.82rem;
@@ -118,8 +136,11 @@
               <a class="pill" href="/api/events">JSON API</a>
             </div>
           </div>
+          <div class="search-wrap">
+            <input id="rss-q" type="search" placeholder="Search feed events, descriptions, or tags..." />
+          </div>
           <div class="meta">
-            <strong><xsl:value-of select="count(/rss/channel/item)" /></strong> items in feed
+            <strong id="rss-count"><xsl:value-of select="count(/rss/channel/item)" /></strong> items in feed
             <xsl:if test="/rss/channel/lastBuildDate">
               &#160;&#183;&#160;Updated: <xsl:value-of select="/rss/channel/lastBuildDate" />
             </xsl:if>
@@ -144,6 +165,24 @@
             </article>
           </xsl:for-each>
         </div>
+        <script>
+          (function () {
+            var input = document.getElementById('rss-q');
+            var countEl = document.getElementById('rss-count');
+            var items = Array.prototype.slice.call(document.querySelectorAll('.item'));
+            if (!input || !countEl) return;
+            input.addEventListener('input', function () {
+              var q = input.value.trim().toLowerCase();
+              var shown = 0;
+              items.forEach(function (el) {
+                var match = !q || el.textContent.toLowerCase().indexOf(q) !== -1;
+                el.style.display = match ? '' : 'none';
+                if (match) shown += 1;
+              });
+              countEl.textContent = String(shown);
+            });
+          })();
+        </script>
       </body>
     </html>
   </xsl:template>
