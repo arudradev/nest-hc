@@ -25,6 +25,12 @@
         } catch (_) {}
       })();
     </script>
+    <link
+      rel="alternate"
+      type="application/rss+xml"
+      href="/api/v1/events/rss"
+      title="Hack Club Events &amp; Programs RSS"
+    />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -353,6 +359,10 @@
           Unified API:
           <a href="/api/events" target="_blank" rel="noopener noreferrer">/api/events</a>
           &middot;
+          <a href="/api/v1/events/rss" target="_blank" rel="noopener noreferrer">RSS (All)</a>
+          &middot;
+          <a href="/api/v1/events/rss?status=ongoing" target="_blank" rel="noopener noreferrer">RSS (Live)</a>
+          &middot;
           <a
             href="https://hackclub.com/api/v1/events"
             target="_blank"
@@ -491,6 +501,12 @@
             </button>
             <button type="button" class="chip" data-api-path="/api/events/carnival?pull=1">
               Carnival (auto-pull)
+            </button>
+            <button type="button" class="chip" data-api-path="/api/v1/events/rss?status=ongoing&limit=5">
+              RSS (Live)
+            </button>
+            <button type="button" class="chip" data-api-path="/api/v1/events/rss?limit=5">
+              RSS (All)
             </button>
             <button type="button" class="chip" data-api-path="/api/health">
               Health

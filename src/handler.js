@@ -7,6 +7,7 @@ const {
   MIME_TYPES,
 } = require('./config');
 const { slugify, pullProgramFromWebsite } = require('./puller');
+const { buildEventsRss } = require('./rss');
 const {
   readCustomEvents,
   upsertCustomEvent,
@@ -30,6 +31,22 @@ function sendJson(res, status, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+function getRequestOrigin(req, reqUrl) {
+  const proto = req.headers['x-forwarded-proto'] || reqUrl.protocol.replace(':', '') || 'http';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
+  return `${proto}://${host}`;
+}
+
+function sendRss(res, xml) {
+  res.writeHead(200, {
+    'Content-Type': 'application/rss+xml; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Cache-Control': 'public, max-age=0, s-maxage=300',
+  });
+  res.end(xml);
+}
 function sendError(res, status, code, message, hint) {
   sendJson(res, status, {
     error: {
@@ -143,6 +160,30 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
     }
 
     if (
+      (pathname === '/api/v1/events/rss' || pathname === '/api/events/rss') &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      const refresh = reqUrl.searchParams.get('refresh') === '1';
+      const merged = await getMergedEvents(refresh);
+      const filtered = filterEvents(merged.data, reqUrl.searchParams);
+      if (req.method === 'HEAD') {
+        res.writeHead(200, {
+          'Content-Type': 'application/rss+xml; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end();
+        return;
+      }
+      const origin = getRequestOrigin(req, reqUrl);
+      const xml = buildEventsRss(filtered, {
+        origin,
+        selfPath: pathname + (reqUrl.searchParams.get('status') ? `?status=${encodeURIComponent(reqUrl.searchParams.get('status'))}` : ''),
+        statusFilter: reqUrl.searchParams.get('status') || '',
+      });
+      return sendRss(res, xml);
+    }
+
+    if (
       (pathname === '/api/events' ||
         pathname === '/api/v1/events' ||
         pathname === '/api/programs') &&
@@ -151,14 +192,22 @@ async function handleRequest(req, res, { serveStatic = true } = {}) {
       const refresh = reqUrl.searchParams.get('refresh') === '1';
       const merged = await getMergedEvents(refresh);
       const filtered = filterEvents(merged.data, reqUrl.searchParams);
-      return sendJson(res, 200, {
-        data: filtered,
-        meta: {
-          ...merged.meta,
-          count: filtered.length,
-          totalCount: merged.data.length,
+      const origin = getRequestOrigin(req, reqUrl);
+      return sendJson(
+        res,
+        200,
+        {
+          data: filtered,
+          meta: {
+            ...merged.meta,
+            count: filtered.length,
+            totalCount: merged.data.length,
+          },
         },
-      });
+        {
+          Link: `<${origin}/api/v1/events/rss>; rel="alternate"; type="application/rss+xml"`,
+        }
+      );
     }
 
     if (pathname.startsWith('/api/events/') && req.method === 'GET') {

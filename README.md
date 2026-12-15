@@ -27,6 +27,7 @@ nest-hc/
 ├── src/                    # Shared Node.js HTTP server & API modules
 │   ├── server.js           # Standalone Node HTTP entrypoint
 │   ├── handler.js          # Shared router for Node & Vercel
+│   ├── rss.js              # RSS 2.0 XML feed generator
 │   ├── config.js           # Paths, port, cache TTL, MIME types
 │   ├── puller.js           # Website metadata/date scraper & SSRF guard
 │   └── store.js            # Upstream cache, site-programs & custom store
@@ -93,6 +94,7 @@ If you still want a static-only GitHub Pages deploy of the official `v1/events` 
 ## API Endpoints
 
 - `GET /api/events` (aliases: `/api/v1/events`, `/api/programs`) — Merged programs list (`?status=ongoing|upcoming|ended|unlisted`, `?source=official|site-programs|pulled|unlisted`, `?format=online|in-person|both`, `?q=...`, `?limit=...`, `?refresh=1`)
+- `GET /api/v1/events/rss` (alias: `/api/events/rss`) — RSS 2.0 feed for all programs, or live events with `?status=ongoing` / `?status=ongoing,upcoming`
 - `GET /api/events/:slug` — Single program lookup (`?pull=1` auto-pulls from `https://<slug>.hackclub.com` if missing)
 - `POST /api/pull` — Pull metadata/dates from `{ "target": "carnival" }` or `{ "target": "https://carnival.hackclub.com" }`
 - `DELETE /api/custom-events/:slug` — Remove a pulled custom entry
